@@ -130,6 +130,15 @@ export default function CheckInOutLogsTable() {
                         CHECK OUT
                     </span>
                 );
+            case 'AUTO_CHECK_OUT':
+                return (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-black bg-orange-50 text-orange-700 border border-orange-200/80 shadow-xs" title="Not checked out that day: closed by the system at 23:59">
+                        <svg className="w-3.5 h-3.5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        AUTO CHECK OUT
+                    </span>
+                );
             case 'INPUT_CARD':
                 return (
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-black bg-blue-50 text-blue-700 border border-blue-200/80 shadow-xs">
@@ -313,6 +322,7 @@ export default function CheckInOutLogsTable() {
                                 <option value="ALL">All Actions</option>
                                 <option value="CHECK_IN">Check In (CHECK_IN)</option>
                                 <option value="CHECK_OUT">Check Out (CHECK_OUT)</option>
+                                <option value="AUTO_CHECK_OUT">Auto Check Out 23:59 (AUTO_CHECK_OUT)</option>
                                 <option value="INPUT_CARD">Input Card (INPUT_CARD)</option>
                                 <option value="ISSUE_CARD">Issue Card (ISSUE_CARD)</option>
                                 <option value="REVERSE_ISSUE_CARD">Reverse Issue (REVERSE_ISSUE_CARD)</option>
@@ -672,6 +682,8 @@ export default function CheckInOutLogsTable() {
                                                     <span className="text-orange-600 font-medium">Card issue reversed</span>
                                                 ) : log.action === 'CHECK_IN' ? (
                                                     <span className="text-emerald-600 font-medium">Visitor entered facility</span>
+                                                ) : log.action === 'AUTO_CHECK_OUT' ? (
+                                                    <span className="text-orange-600 font-medium">Not checked out, closed at 23:59</span>
                                                 ) : log.action === 'CHECK_OUT' ? (
                                                     <span className="text-gray-600 font-medium">Visitor exited facility</span>
                                                 ) : log.action === 'REVERSE' ? (

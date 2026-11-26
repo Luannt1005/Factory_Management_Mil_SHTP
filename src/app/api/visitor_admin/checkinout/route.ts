@@ -4,7 +4,8 @@ import { getVisitorDbConnection } from '@/lib/visitor-db';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import { hasPageAccess } from '@/lib/auth-server';
-import { isVisitorAdmin } from '@/utils/visitorRoles';
+import { canIssueVisitorCards, isVisitorAdmin } from '@/utils/visitorRoles';
+import { closeStaleDays } from './_daily';
 
 /** Card number saved when a printed card is handed out, so logs and reports keep showing it as before */
 const ISSUED_CARD_VALUE = 'đã phát';
@@ -247,16 +248,41 @@ export async function POST(request: Request) {
             );
         `);
 
+        // Check-in / check-out happen once per visitor per day (multi-day visits check in every day)
+        if (action === 'CHECK_IN' || action === 'CHECK_OUT' || action === 'RESET' || action === 'REVERSE') {
+            await closeStaleDays(visitorPool);
+        }
+
         if (action === 'CHECK_IN') {
-            // Upsert with checkInTime = NOW()
+            // Checked in today before the daily table existed (only the visitor row has it)
+            const { rows: legacyToday } = await visitorPool.query(`
+                SELECT 1 FROM "VisitorCheckInOut" c
+                WHERE UPPER(c."visitorCode") = UPPER($1) AND c."checkInTime"::date = CURRENT_DATE
+                  AND NOT EXISTS (SELECT 1 FROM visitor_checkinout_days d WHERE d.visitor_code = UPPER($1) AND d.visit_date = CURRENT_DATE)
+            `, [visitorCode]);
+            const { rows: dayRows } = legacyToday.length > 0 ? { rows: [] } : await visitorPool.query(`
+                INSERT INTO visitor_checkinout_days
+                    (visitor_code, request_id, request_code, visitor_index, visitor_name, visit_date, check_in_time, check_in_by)
+                VALUES (UPPER($1), $2, $3, $4, $5, CURRENT_DATE, NOW(), $6)
+                ON CONFLICT (visitor_code, visit_date) DO UPDATE SET
+                    check_in_time = NOW(), check_in_by = EXCLUDED.check_in_by, updated_at = NOW()
+                    WHERE visitor_checkinout_days.check_in_time IS NULL AND visitor_checkinout_days.check_out_time IS NULL
+                RETURNING check_in_time
+            `, [visitorCode, requestId, effectiveRequestCode, visitorIndex, visitorName, performedByName]);
+            if (dayRows.length === 0) {
+                return NextResponse.json({ error: 'This visitor has already checked in today' }, { status: 409 });
+            }
+
+            // Visitor row = latest day: a new day starts without yesterday's check-out
             await visitorPool.query(`
-                INSERT INTO "VisitorCheckInOut" 
+                INSERT INTO "VisitorCheckInOut"
                     ("requestId", "visitorIndex", "visitorName", "visitorCode", "checkInTime", status, "updatedAt", "cardNumber")
-                VALUES 
+                VALUES
                     ($1, $2, $3, $4, NOW(), 'CHECKED_IN', NOW(), $5)
-                ON CONFLICT ("visitorCode") 
-                DO UPDATE SET 
-                    "checkInTime" = NOW(), 
+                ON CONFLICT ("visitorCode")
+                DO UPDATE SET
+                    "checkInTime" = NOW(),
+                    "checkOutTime" = NULL,
                     status = 'CHECKED_IN',
                     "updatedAt" = NOW(),
                     "cardNumber" = EXCLUDED."cardNumber"
@@ -275,6 +301,24 @@ export async function POST(request: Request) {
 
             return NextResponse.json({ message: 'Checked in successfully' });
         } else if (action === 'CHECK_OUT') {
+            // Once per day; a check-in made today before the daily table existed is carried over
+            const { rows: dayRows } = await visitorPool.query(`
+                INSERT INTO visitor_checkinout_days
+                    (visitor_code, request_id, request_code, visitor_index, visitor_name, visit_date, check_in_time, check_out_time, check_out_by)
+                VALUES (
+                    UPPER($1), $2, $3, $4, $5, CURRENT_DATE,
+                    (SELECT c."checkInTime" FROM "VisitorCheckInOut" c WHERE UPPER(c."visitorCode") = UPPER($1) AND c."checkInTime"::date = CURRENT_DATE LIMIT 1),
+                    NOW(), $6
+                )
+                ON CONFLICT (visitor_code, visit_date) DO UPDATE SET
+                    check_out_time = NOW(), check_out_by = EXCLUDED.check_out_by, auto_checked_out = FALSE, updated_at = NOW()
+                    WHERE visitor_checkinout_days.check_out_time IS NULL
+                RETURNING check_out_time
+            `, [visitorCode, requestId, effectiveRequestCode, visitorIndex, visitorName, performedByName]);
+            if (dayRows.length === 0) {
+                return NextResponse.json({ error: 'This visitor has already checked out today' }, { status: 409 });
+            }
+
             // Upsert with checkOutTime = NOW()
             await visitorPool.query(`
                 INSERT INTO "VisitorCheckInOut" 
@@ -302,9 +346,14 @@ export async function POST(request: Request) {
 
             return NextResponse.json({ message: 'Checked out successfully' });
         } else if (action === 'RESET' || action === 'REVERSE') {
-            // Remove check in/out record or set to PENDING
+            // Today only: the visitor can check in again. The card stays (it covers the whole visit; use Reverse issue for it).
+            await visitorPool.query(
+                'DELETE FROM visitor_checkinout_days WHERE visitor_code = UPPER($1) AND visit_date = CURRENT_DATE',
+                [visitorCode]
+            );
             await visitorPool.query(`
-                DELETE FROM "VisitorCheckInOut" 
+                UPDATE "VisitorCheckInOut"
+                SET status = 'PENDING', "checkInTime" = NULL, "checkOutTime" = NULL, "updatedAt" = NOW()
                 WHERE "visitorCode" = $1
             `, [visitorCode]);
 
@@ -321,6 +370,10 @@ export async function POST(request: Request) {
 
             return NextResponse.json({ message: 'Reset status to PENDING successfully' });
         } else if (action === 'ISSUE_CARD') {
+            if (!canIssueVisitorCards(session.user)) {
+                return NextResponse.json({ error: 'Security cannot press ISSUE. Type the card number instead.' }, { status: 403 });
+            }
+
             const { rows: printRows } = await visitorPool.query(
                 'SELECT 1 FROM visitor_card_prints WHERE visitor_code = UPPER($1)',
                 [visitorCode]
@@ -389,15 +442,18 @@ export async function POST(request: Request) {
 
             return NextResponse.json({ message: 'Card issue reversed successfully', cardIssuedAt: null, cardNumber: null });
         } else if (action === 'UPDATE_CARD' || action === 'INPUT_CARD') {
-            await visitorPool.query(`
-                INSERT INTO "VisitorCheckInOut" 
-                    ("requestId", "visitorIndex", "visitorName", "visitorCode", status, "updatedAt", "cardNumber")
-                VALUES 
-                    ($1, $2, $3, $4, 'PENDING', NOW(), $5)
-                ON CONFLICT ("visitorCode") 
-                DO UPDATE SET 
+            // A typed card number counts as handed out: the issue time is set once, like the ISSUE button
+            const { rows: cardRows } = await visitorPool.query<{ cardIssuedAt: string | null; cardNumber: string | null }>(`
+                INSERT INTO "VisitorCheckInOut"
+                    ("requestId", "visitorIndex", "visitorName", "visitorCode", status, "updatedAt", "cardNumber", "cardIssuedAt")
+                VALUES
+                    ($1, $2, $3, $4, 'PENDING', NOW(), $5::varchar, CASE WHEN $5::varchar IS NULL THEN NULL ELSE NOW() END)
+                ON CONFLICT ("visitorCode")
+                DO UPDATE SET
                     "updatedAt" = NOW(),
-                    "cardNumber" = EXCLUDED."cardNumber"
+                    "cardNumber" = EXCLUDED."cardNumber",
+                    "cardIssuedAt" = CASE WHEN EXCLUDED."cardNumber" IS NULL THEN "VisitorCheckInOut"."cardIssuedAt" ELSE COALESCE("VisitorCheckInOut"."cardIssuedAt", NOW()) END
+                RETURNING "cardIssuedAt", "cardNumber"
             `, [requestId, visitorIndex, visitorName, visitorCode, cleanCardNumber]);
 
             try {
@@ -411,7 +467,7 @@ export async function POST(request: Request) {
                 console.error('Failed to insert checkinout_action_history for INPUT_CARD:', logErr);
             }
 
-            return NextResponse.json({ message: 'Card updated successfully' });
+            return NextResponse.json({ message: 'Card updated successfully', cardIssuedAt: cardRows[0]?.cardIssuedAt ?? null, cardNumber: cardRows[0]?.cardNumber ?? null });
         } else {
             return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
         }

@@ -17,7 +17,9 @@ export type CheckInOutAction =
     | 'INPUT_CARD'
     | 'ISSUE_CARD'
     /** Visitor admins only: the card goes back to "printed, not issued" */
-    | 'REVERSE_ISSUE_CARD';
+    | 'REVERSE_ISSUE_CARD'
+    /** Logged by the system: a day left open is closed at 23:59 */
+    | 'AUTO_CHECK_OUT';
 
 export interface CheckInOutActionPayload {
     action: CheckInOutAction;
@@ -37,6 +39,10 @@ export interface CheckInOutActionResponse {
 }
 
 export interface CheckInOutVisitorRecord extends Visitor {
+    /** Check-out of the shown day was written by the system at 23:59 */
+    autoCheckedOut?: boolean;
+    /** Days this visitor has checked in (whole visit) */
+    checkInDays?: number;
     submitterName?: string;
     interviewDepartment?: string | null;
     interviewerName?: string | null;
@@ -64,6 +70,8 @@ export interface CheckInOutPagination {
 }
 
 export interface CheckInOutHistoryParams {
+    /** Day whose check-in status is shown (YYYY-MM-DD, default today) */
+    day?: string;
     /** Single day (requests whose visit covers it) */
     date?: string;
     /** Date range: requests whose visit overlaps dateFrom..dateTo */
@@ -86,6 +94,23 @@ export interface CheckInOutStats {
     checkedIn: number;
     checkedOut: number;
     pending: number;
+}
+
+/** One day of a visitor's visit */
+export interface CheckInOutDayRecord {
+    visitDate: string;
+    checkInTime: string | null;
+    checkOutTime: string | null;
+    autoCheckedOut: boolean;
+    checkInBy: string | null;
+    checkOutBy: string | null;
+    /** legacy: recorded before daily check-ins existed */
+    source: 'daily' | 'legacy';
+}
+
+export interface CheckInOutDaysResponse {
+    visitorCode: string;
+    days: CheckInOutDayRecord[];
 }
 
 export type CheckInOutViewMode = 'group' | 'visitor';

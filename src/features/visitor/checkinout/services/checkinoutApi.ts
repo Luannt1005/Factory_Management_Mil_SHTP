@@ -7,6 +7,7 @@
 import type {
     CheckInOutActionPayload,
     CheckInOutActionResponse,
+    CheckInOutDaysResponse,
     CheckInOutHistoryParams,
     CheckInOutHistoryResponse,
 } from '@/types/checkinout.types';
@@ -39,6 +40,7 @@ export function buildHistoryQueryString(params?: CheckInOutHistoryParams): strin
     if (!params) return searchParams.toString();
 
     if (params.date) searchParams.set('date', params.date);
+    if (params.day) searchParams.set('day', params.day);
     if (params.dateFrom) searchParams.set('dateFrom', params.dateFrom);
     if (params.dateTo) searchParams.set('dateTo', params.dateTo);
     if (params.category) searchParams.set('category', params.category);
@@ -60,6 +62,14 @@ export async function getCheckInOutHistory(
     const url = query ? `/api/visitor_admin/checkinout/history?${query}` : '/api/visitor_admin/checkinout/history';
     const res = await fetch(url);
     return handleResponse<CheckInOutHistoryResponse>(res, 'Failed to fetch check-in/out history');
+}
+
+/**
+ * Every day a visitor checked in / out, newest first
+ */
+export async function getVisitorCheckInDays(visitorCode: string): Promise<CheckInOutDaysResponse> {
+    const res = await fetch(`/api/visitor_admin/checkinout/days?visitorCode=${encodeURIComponent(visitorCode)}`, { cache: 'no-store' });
+    return handleResponse<CheckInOutDaysResponse>(res, 'Failed to load check-in days');
 }
 
 /**

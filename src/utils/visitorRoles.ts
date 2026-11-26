@@ -32,3 +32,15 @@ export function canDesignVisitorCards(user: VisitorRoleSubject | null | undefine
 export function canPrintVisitorCards(user: VisitorRoleSubject | null | undefined): boolean {
     return isVisitorAdmin(user) || (user?.app_role_names ?? []).includes(RECEPTIONIST_APP_ROLE);
 }
+
+/** App role (app_roles.name) of the security gate */
+export const SECURITY_APP_ROLE = 'Security';
+
+/**
+ * Check-in/out - the ISSUE button. Security guards only type the card number by hand;
+ * someone who also holds an admin or Receptionist role keeps the button.
+ */
+export function canIssueVisitorCards(user: VisitorRoleSubject | null | undefined): boolean {
+    if (!(user?.app_role_names ?? []).includes(SECURITY_APP_ROLE)) return true;
+    return canPrintVisitorCards(user);
+}

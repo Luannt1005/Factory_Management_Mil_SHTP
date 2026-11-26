@@ -4,6 +4,7 @@ import { getVisitorDbConnection } from '@/lib/visitor-db';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import { hasPageAccess } from '@/lib/auth-server';
+import { closeStaleDaysSafe, parseDayParam } from '../_daily';
 
 export async function GET(request: Request) {
     try {
@@ -30,6 +31,10 @@ export async function GET(request: Request) {
         const offset = (page - 1) * limit;
 
         const visitorPool = await getVisitorDbConnection();
+        // Days left open before today are closed at 23:59 before anything is read
+        await closeStaleDaysSafe(visitorPool);
+        // Check-in status shown for this day (default: today)
+        const day = parseDayParam(searchParams.get('day'));
 
 const combinedRequestsCTE = `WITH CombinedRequests AS (
     SELECT 
@@ -174,17 +179,20 @@ const combinedRequestsCTE = `WITH CombinedRequests AS (
                                         'interviewDepartment', v.elem->>'interviewDepartment',
                                         'interviewerName', v.elem->>'interviewerName',
                                         'visitorCode', r."requestId" || 'V' || v.idx,
-                                        'checkInOutStatus', COALESCE(c.status, 'PENDING'),
+                                        'checkInOutStatus', CASE WHEN d.id IS NOT NULL THEN (CASE WHEN d.check_out_time IS NOT NULL THEN 'CHECKED_OUT' WHEN d.check_in_time IS NOT NULL THEN 'CHECKED_IN' ELSE 'PENDING' END) WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN COALESCE(c.status, 'PENDING') ELSE 'PENDING' END,
                                         'cardNumber', c."cardNumber",
                                         'cardPrintedAt', (SELECT cp.last_printed_at FROM visitor_card_prints cp WHERE cp.visitor_code = UPPER(r."requestId" || 'V' || v.idx)),
                                         'cardIssuedAt', c."cardIssuedAt",
-                                        'checkInTime', c."checkInTime",
-                                        'checkOutTime', c."checkOutTime",
+                                        'checkInTime', CASE WHEN d.id IS NOT NULL THEN d.check_in_time WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN c."checkInTime" END,
+                                        'checkOutTime', CASE WHEN d.id IS NOT NULL THEN d.check_out_time WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN c."checkOutTime" END,
+                                        'autoCheckedOut', COALESCE(d.auto_checked_out, FALSE),
+                                        'checkInDays', (SELECT COUNT(*)::int FROM visitor_checkinout_days dd WHERE dd.visitor_code = UPPER(r."requestId" || 'V' || v.idx) AND dd.check_in_time IS NOT NULL),
                                         'visitorIndex', (v.idx::int - 1)
                                     ) ORDER BY v.idx ASC
                                 ), '[]'::json)
                                 FROM json_array_elements(r.visitors_json::json) WITH ORDINALITY v(elem, idx)
                                 LEFT JOIN "VisitorCheckInOut" c ON r."requestId" = c."requestId" AND (v.idx::int - 1) = c."visitorIndex"
+                                LEFT JOIN visitor_checkinout_days d ON d.visitor_code = UPPER(r."requestId" || 'V' || v.idx) AND d.visit_date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE)
                             )
                         ELSE
                             (
@@ -197,26 +205,29 @@ const combinedRequestsCTE = `WITH CombinedRequests AS (
                                         'interviewDepartment', '',
                                         'interviewerName', '',
                                         'visitorCode', COALESCE(r."visitorCode_override", r."requestId"),
-                                        'checkInOutStatus', COALESCE(c.status, 'PENDING'),
+                                        'checkInOutStatus', CASE WHEN d.id IS NOT NULL THEN (CASE WHEN d.check_out_time IS NOT NULL THEN 'CHECKED_OUT' WHEN d.check_in_time IS NOT NULL THEN 'CHECKED_IN' ELSE 'PENDING' END) WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN COALESCE(c.status, 'PENDING') ELSE 'PENDING' END,
                                         'cardNumber', c."cardNumber",
                                         'cardPrintedAt', (SELECT cp.last_printed_at FROM visitor_card_prints cp WHERE cp.visitor_code = UPPER(COALESCE(r."visitorCode_override", r."requestId" || 'V1'))),
                                         'cardIssuedAt', c."cardIssuedAt",
-                                        'checkInTime', c."checkInTime",
-                                        'checkOutTime', c."checkOutTime",
+                                        'checkInTime', CASE WHEN d.id IS NOT NULL THEN d.check_in_time WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN c."checkInTime" END,
+                                        'checkOutTime', CASE WHEN d.id IS NOT NULL THEN d.check_out_time WHEN (c."checkInTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE) OR (c."checkInTime" IS NULL AND c."checkOutTime"::date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE))) THEN c."checkOutTime" END,
+                                        'autoCheckedOut', COALESCE(d.auto_checked_out, FALSE),
+                                        'checkInDays', (SELECT COUNT(*)::int FROM visitor_checkinout_days dd WHERE dd.visitor_code = UPPER(COALESCE(r."visitorCode_override", r."requestId")) AND dd.check_in_time IS NOT NULL),
                                         'visitorIndex', 0
                                     )
                                 )
                                 FROM (SELECT 1) dummy
                                 LEFT JOIN "VisitorCheckInOut" c ON r."requestId" = c."requestId" AND c."visitorIndex" = 0
+                                LEFT JOIN visitor_checkinout_days d ON d.visitor_code = UPPER(COALESCE(r."visitorCode_override", r."requestId")) AND d.visit_date = COALESCE(NULLIF($${paramCount}, '')::date, CURRENT_DATE)
                             )
                     END
                 ) AS visitors
             FROM CombinedRequests r
             ${whereClause}
             ORDER BY r."createdAt" DESC
-            LIMIT $${paramCount} OFFSET $${paramCount+1}
+            LIMIT $${paramCount + 1} OFFSET $${paramCount + 2}
         `;
-        queryParams.push(limit, offset);
+        queryParams.push(day ?? '', limit, offset);
 
         const { rows: requests } = await visitorPool.query(mainQuery, queryParams);
 

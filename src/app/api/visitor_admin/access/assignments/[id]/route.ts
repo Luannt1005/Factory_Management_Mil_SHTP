@@ -1,9 +1,9 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getVisitorDbConnection } from '@/lib/visitor-db';
-import { getApplicationStatus } from '@/lib/hikcentral/client';
+import { getApplicationStatus, reapplyPersons } from '@/lib/hikcentral/client';
 import { fromAssignmentRow } from '@/features/visitor/cards/utils/accessDoor';
-import type { AccessAssignmentRow, AccessCheckResponse } from '@/types/visitor-access.types';
+import type { AccessAssignmentRow, AccessCheckResponse, AccessReapplyResponse } from '@/types/visitor-access.types';
 import { ASSIGNMENT_COLUMNS, accessErrorResponse, authorizeAccessDoor } from '../../_shared';
 import { revokeAssignmentRow } from '../../_revoke';
 
@@ -11,9 +11,10 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /**
  * PATCH /api/visitor_admin/access/assignments/[id]
- * Body: { action: 'revoke' | 'check' }
+ * Body: { action: 'revoke' | 'check' | 'reapply' }
  *  - revoke: deletes the person in HikCentral (frees the card; removed from its access level first when it had one)
  *  - check: device-side applying failures reported by HikCentral for this visitor
+ *  - reapply: asks HikCentral to push this visitor's card to the doors again (nothing is deleted)
  */
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
     const auth = await authorizeAccessDoor();
@@ -28,8 +29,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     } catch {
         return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
     }
-    if (action !== 'revoke' && action !== 'check') {
-        return NextResponse.json({ error: 'action must be "revoke" or "check"' }, { status: 400 });
+    if (action !== 'revoke' && action !== 'check' && action !== 'reapply') {
+        return NextResponse.json({ error: 'action must be "revoke", "check" or "reapply"' }, { status: 400 });
     }
 
     try {
@@ -43,6 +44,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
         if (action === 'check') {
             const result: AccessCheckResponse = await getApplicationStatus(row.visitor_name);
+            return NextResponse.json(result, { status: 200 });
+        }
+
+        if (action === 'reapply') {
+            if (row.status !== 'active' || !row.person_id) {
+                return NextResponse.json({ error: 'Only an active card can be applied again' }, { status: 409 });
+            }
+            await reapplyPersons([row.person_id]);
+            console.info(`[access-door] re-apply ${row.visitor_code} (person ${row.person_id}, card ${row.card_no}) by ${auth.user}`);
+            const result: AccessReapplyResponse = { message: 'Sent to the doors. Wait a minute, then swipe again or press Check.' };
             return NextResponse.json(result, { status: 200 });
         }
 

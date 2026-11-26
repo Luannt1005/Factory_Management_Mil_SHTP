@@ -11,6 +11,7 @@ import { formatDateShort, formatDateTime } from '@/utils/date';
 import { getCategoryBadgeClass } from '@/utils/badge';
 
 import CardStatusCell from './CardStatusCell';
+import { AutoCheckOutBadge, VisitDaysButton } from './DailyCheckInParts';
 
 export interface GroupViewTableProps {
     groups: (CheckInOutRequestRecord & { filteredVisitors?: CheckInOutVisitorRecord[] })[];
@@ -21,6 +22,14 @@ export interface GroupViewTableProps {
     onPrintRequest: (request: PrintableRequest) => void;
     /** Visitor admins only */
     onReverseIssueCard?: (requestId: string, v: CheckInOutVisitorRecord, requestCode?: string) => Promise<void>;
+    /** False for Security: ISSUE is shown but cannot be pressed */
+    canIssueCards?: boolean;
+    /** Saves a card number typed by hand in Card Status */
+    onSaveCardNumber?: (requestId: string, v: CheckInOutVisitorRecord, cardNumber: string, requestCode?: string) => Promise<void>;
+    /** A past (or future) day is shown: check-in, check-out and reset are off */
+    actionsLocked?: boolean;
+    /** Opens the day-by-day check-in history of a visitor */
+    onOpenDays?: (request: CheckInOutRequestRecord, v: CheckInOutVisitorRecord) => void;
     onAction: (requestId: string, v: CheckInOutVisitorRecord, action: CheckInOutAction, requestCode?: string) => Promise<void>;
     actionLoading: string | null;
     isSecurity?: boolean;
@@ -39,6 +48,10 @@ export default function GroupViewTable({
     onIssueCard,
     onPrintRequest,
     onReverseIssueCard,
+    canIssueCards = true,
+    onSaveCardNumber,
+    actionsLocked = false,
+    onOpenDays,
     onAction,
     actionLoading,
     isSecurity,
@@ -154,6 +167,8 @@ export default function GroupViewTable({
                                                                             canPrint={canPrintCards}
                                                                             onIssue={() => onIssueCard(req.requestId, v, req.requestCode)}
                                                                             onReverse={onReverseIssueCard ? () => onReverseIssueCard(req.requestId, v, req.requestCode) : undefined}
+                                                                            canIssue={canIssueCards}
+                                                                            onSaveCardNumber={onSaveCardNumber ? (cardNumber) => onSaveCardNumber(req.requestId, v, cardNumber, req.requestCode) : undefined}
                                                                             onPrint={() => onPrintRequest(req)}
                                                                         />
                                                                     </td>
@@ -162,18 +177,19 @@ export default function GroupViewTable({
                                                                     </td>
                                                                     <td className={`py-2.5 px-3 text-[10px] font-bold text-center whitespace-nowrap ${v.checkOutTime ? 'text-gray-600' : 'text-gray-400'}`}>
                                                                         {formatDateTimeCustom(v.checkOutTime)}
+                                                                        {v.autoCheckedOut && <AutoCheckOutBadge />}
                                                                     </td>
                                                                     <td className="py-2.5 px-4 text-center">
                                                                         <div className="flex justify-center items-center">
                                                                             <div className="flex gap-1.5 items-center justify-center">
                                                                                 <button
-                                                                                    disabled={actionLoading === `${req.requestId}-${v.visitorIndex}` || v.checkInOutStatus !== 'PENDING'}
+                                                                                    disabled={actionLoading === `${req.requestId}-${v.visitorIndex}` || (actionsLocked || v.checkInOutStatus !== 'PENDING')}
                                                                                     onClick={(e) => {
                                                                                         e.stopPropagation();
                                                                                         onAction(req.requestId, v, 'CHECK_IN', req.requestCode);
                                                                                     }}
                                                                                     className={`whitespace-nowrap text-[9px] font-bold uppercase px-2 py-1.5 rounded shadow-sm transition-colors ${
-                                                                                        v.checkInOutStatus !== 'PENDING'
+                                                                                        (actionsLocked || v.checkInOutStatus !== 'PENDING')
                                                                                             ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                                                                                             : 'bg-mwk hover:bg-mwk-hover text-white'
                                                                                     }`}
@@ -182,13 +198,13 @@ export default function GroupViewTable({
                                                                                 </button>
 
                                                                                 <button
-                                                                                    disabled={actionLoading === `${req.requestId}-${v.visitorIndex}` || v.checkInOutStatus !== 'CHECKED_IN'}
+                                                                                    disabled={actionLoading === `${req.requestId}-${v.visitorIndex}` || (actionsLocked || v.checkInOutStatus !== 'CHECKED_IN')}
                                                                                     onClick={(e) => {
                                                                                         e.stopPropagation();
                                                                                         onAction(req.requestId, v, 'CHECK_OUT', req.requestCode);
                                                                                     }}
                                                                                     className={`whitespace-nowrap text-[9px] font-bold uppercase px-2 py-1.5 rounded shadow-sm transition-colors ${
-                                                                                        v.checkInOutStatus !== 'CHECKED_IN'
+                                                                                        (actionsLocked || v.checkInOutStatus !== 'CHECKED_IN')
                                                                                             ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
                                                                                             : 'bg-gray-800 hover:bg-gray-700 text-white'
                                                                                     }`}
@@ -200,7 +216,7 @@ export default function GroupViewTable({
                                                                                     <div className={`ml-0.5 ${v.checkInOutStatus === 'CHECKED_IN' || v.checkInOutStatus === 'CHECKED_OUT' ? 'visible' : 'invisible'}`}>
                                                                                         <button
                                                                                             type="button"
-                                                                                            disabled={actionLoading === `${req.requestId}-${v.visitorIndex}`}
+                                                                                            disabled={actionLoading === `${req.requestId}-${v.visitorIndex}` || actionsLocked}
                                                                                             onClick={(e) => {
                                                                                                 e.stopPropagation();
                                                                                                 if (window.confirm(`Reset check-in/out status for ${v.visitorName}?`)) {
@@ -217,6 +233,7 @@ export default function GroupViewTable({
                                                                                         </button>
                                                                                     </div>
                                                                                 )}
+                                                                                {onOpenDays && <VisitDaysButton days={v.checkInDays} onClick={() => onOpenDays(req, v)} />}
                                                                             </div>
                                                                         </div>
                                                                     </td>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUser } from '@/contexts/UserContext';
 import type { AccessAssignment, AccessSettings, HikAccessLevel, HikOrg } from '@/types/visitor-access.types';
 import type { CardRequestType, VisitorCardData } from '@/types/visitor-card.types';
 import { accessDoorApi } from '@/features/visitor/cards/services/accessDoorApi';
@@ -9,7 +10,7 @@ import { sourceToCard } from '@/features/visitor/cards/utils/cardData';
 import { CARD_NO_PATTERN, defaultValidity, formatDayKey, isGuestOrg, matchGuestOrg, parseCodeList, resolveDefault } from '@/features/visitor/cards/utils/accessDoor';
 import { studioInputClass, studioPrimaryButtonClass, studioSecondaryButtonClass } from './StudioModal';
 
-type RowState = { state: 'idle' } | { state: 'working' } | { state: 'done'; message: string } | { state: 'error'; message: string };
+type RowState = { state: 'idle' } | { state: 'working' } | { state: 'done'; message: string; warning?: string } | { state: 'error'; message: string };
 
 interface AssignRow {
     card: VisitorCardData;
@@ -72,8 +73,11 @@ export default function AccessAssignTable({
     const cardInputs = useRef<Map<string, HTMLInputElement>>(new Map());
 
     const orgName = (id: string) => orgOptions.find((o) => o.orgIndexCode === id)?.orgName ?? '';
+    const { user } = useUser();
     // Visitors only go into guest departments; others stay out of the dropdowns
     const guestOrgs = useMemo(() => orgOptions.filter(isGuestOrg), [orgOptions]);
+    // Global admins can pick any department; the automatic suggestion still only uses guest departments
+    const selectableOrgs = user?.role === 'admin' ? orgOptions : guestOrgs;
     const levelName = (id: string) => accessLevels.find((l) => l.privilegeGroupId === id)?.privilegeGroupName ?? '';
 
     const updateRow = (code: string, patch: Partial<AssignRow>) =>
@@ -202,7 +206,7 @@ export default function AccessAssignTable({
             const f = r.card.fields;
             updateRow(f.cardCode, { result: { state: 'working' } });
             try {
-                const a = await accessDoorApi.assign({
+                const { assignment: a, warning } = await accessDoorApi.assign({
                     visitorCode: f.cardCode,
                     requestCode: f.requestCode,
                     visitorName: f.visitorName,
@@ -218,7 +222,7 @@ export default function AccessAssignTable({
                     endTime: r.endTime,
                 });
                 ok++;
-                updateRow(f.cardCode, { checked: false, result: { state: 'done', message: `Card ${a.cardNo} assigned` } });
+                updateRow(f.cardCode, { checked: false, result: { state: 'done', message: `Card ${a.cardNo} assigned`, warning } });
             } catch (err) {
                 failed++;
                 updateRow(f.cardCode, { result: { state: 'error', message: err instanceof Error ? err.message : 'Failed' } });
@@ -293,7 +297,7 @@ export default function AccessAssignTable({
                         <span className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider text-gray-400">Department</span>
                         <select value={bulk.orgIndexCode} onChange={(e) => setBulk((b) => ({ ...b, orgIndexCode: e.target.value }))} className={`${cellInputClass} cursor-pointer`}>
                             <option value="">Keep</option>
-                            {guestOrgs.map((o) => <option key={o.orgIndexCode} value={o.orgIndexCode}>{o.path}</option>)}
+                            {selectableOrgs.map((o) => <option key={o.orgIndexCode} value={o.orgIndexCode}>{o.path}</option>)}
                         </select>
                     </label>
                     {levelsAvailable && (
@@ -415,10 +419,10 @@ export default function AccessAssignTable({
                                                 aria-label={`Department for ${code}`}
                                             >
                                                 <option value="">Choose…</option>
-                                                {r.orgIndexCode && !guestOrgs.some((o) => o.orgIndexCode === r.orgIndexCode) && (
+                                                {r.orgIndexCode && !selectableOrgs.some((o) => o.orgIndexCode === r.orgIndexCode) && (
                                                     <option value={r.orgIndexCode}>{orgOptions.find((o) => o.orgIndexCode === r.orgIndexCode)?.path ?? `#${r.orgIndexCode}`}</option>
                                                 )}
-                                                {guestOrgs.map((o) => <option key={o.orgIndexCode} value={o.orgIndexCode}>{o.path}</option>)}
+                                                {selectableOrgs.map((o) => <option key={o.orgIndexCode} value={o.orgIndexCode}>{o.path}</option>)}
                                             </select>
                                         </td>
                                         {levelsAvailable && (
@@ -467,6 +471,7 @@ export default function AccessAssignTable({
                                         <td className="px-3 py-2.5">
                                             {r.result.state === 'working' && <span className="font-semibold text-gray-500">Assigning…</span>}
                                             {r.result.state === 'done' && <span className="font-semibold text-green-700">✓ {r.result.message}</span>}
+                                            {r.result.state === 'done' && r.result.warning && <p className="mt-0.5 max-w-[260px] text-[11px] text-orange-600">{r.result.warning}</p>}
                                             {r.result.state === 'error' && <span className="font-semibold text-red-600">{r.result.message}</span>}
                                             {r.result.state === 'idle' && problem && r.cardNo && <span className="font-semibold text-orange-600">{problem}</span>}
                                             {r.result.state === 'idle' && !problem && <span className="text-gray-400">Ready</span>}

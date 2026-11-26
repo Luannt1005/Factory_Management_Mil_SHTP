@@ -81,6 +81,8 @@ export const LINE_HEIGHT_LIMITS = { min: 0.8, max: 3 } as const;
 /** Default line spacing of Regular / Headline texts */
 export const DEFAULT_LINE_HEIGHT: Record<CardTextFont, number> = { standard: 1.3, impact: 1.1 };
 export const MIN_ELEMENT_SIZE_MM = 2;
+/** Custom texts can be a very thin strip (e.g. a coloured line) */
+export const MIN_TEXT_HEIGHT_MM = 1;
 export const MAX_CUSTOM_TEXTS = 20;
 export const CUSTOM_TEXT_MAX_LENGTH = 200;
 export const LAYER_NAME_MAX_LENGTH = 60;
@@ -166,10 +168,10 @@ function pickFont(src: Record<string, unknown>, fallback: CardElementLayout): Pi
     return { fontFamily, fontWeight: supportedWeight(fontFamily, pickEnum(src.fontWeight, FONT_WEIGHTS, fallback.fontWeight)) };
 }
 
-function normalizeLayout(input: unknown, fallback: CardElementLayout, size: CardSize, square = false): CardElementLayout {
+function normalizeLayout(input: unknown, fallback: CardElementLayout, size: CardSize, square = false, minH: number = MIN_ELEMENT_SIZE_MM): CardElementLayout {
     const src = isRecord(input) ? input : {};
     const w = pickNumber(src.w, fallback.w, MIN_ELEMENT_SIZE_MM, size.widthMm);
-    const h = square ? w : pickNumber(src.h, fallback.h, MIN_ELEMENT_SIZE_MM, size.heightMm);
+    const h = square ? w : pickNumber(src.h, fallback.h, minH, size.heightMm);
     return {
         visible: pickBool(src.visible, fallback.visible),
         x: pickNumber(src.x, fallback.x, 0, size.widthMm - w),
@@ -253,7 +255,9 @@ export function normalizeCardSettings(input: unknown): CardPresetSettings {
                     // Texts saved before line spacing existed keep the spacing they were designed with
                     lineHeight: DEFAULT_LINE_HEIGHT[pickEnum(t.font, TEXT_FONTS, 'standard')],
                 },
-                size
+                size,
+                false,
+                MIN_TEXT_HEIGHT_MM
             ),
             id: typeof t.id === 'string' && t.id ? t.id.slice(0, 64) : `text-${i}`,
             name: pickText(t.name, LAYER_NAME_MAX_LENGTH),
@@ -324,9 +328,10 @@ export function resizeCardSettings(settings: CardPresetSettings, size: CardSize)
 }
 
 /** Keeps an element box inside the card after a move / resize */
-export function clampToCard<T extends CardBox>(el: T, size: CardSize, square = false): T {
+/** minH: MIN_TEXT_HEIGHT_MM for custom texts */
+export function clampToCard<T extends CardBox>(el: T, size: CardSize, square = false, minH: number = MIN_ELEMENT_SIZE_MM): T {
     const w = clampMm(el.w, MIN_ELEMENT_SIZE_MM, size.widthMm);
-    const h = square ? w : clampMm(el.h, MIN_ELEMENT_SIZE_MM, size.heightMm);
+    const h = square ? w : clampMm(el.h, minH, size.heightMm);
     return {
         ...el,
         w,

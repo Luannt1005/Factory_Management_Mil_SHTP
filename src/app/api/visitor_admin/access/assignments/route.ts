@@ -6,15 +6,19 @@ import {
     addPersonToAccessLevel,
     findPersonIdByCode,
     isPersonNotFoundError,
+    reapplyPersons,
     removePersonFromAccessLevel,
     updatePerson,
     type HikPersonInput,
 } from '@/lib/hikcentral/client';
 import { fromAssignmentRow, personRemark, splitPersonName, toHikDateTime, validateAssignPayload } from '@/features/visitor/cards/utils/accessDoor';
-import type { AccessAssignmentRow, AssignCardPayload } from '@/types/visitor-access.types';
+import type { AccessAssignmentResponse, AccessAssignmentRow, AccessAssignmentsResponse, AssignCardPayload } from '@/types/visitor-access.types';
 import { ASSIGNMENT_COLUMNS, accessErrorResponse, authorizeAccessDoor, errorMessage } from '../_shared';
 
 const LIST_LIMIT = 300;
+const MAX_PAGE_SIZE = 100;
+/** Giving a card back this soon after revoking it can race with the doors still deleting the old copy */
+const RECENT_REVOKE_MINUTES = 10;
 
 const INSERT_COLUMNS = `visitor_code, request_code, visitor_name, company, category, site, card_no, person_id,
     org_index_code, org_name, privilege_group_id, privilege_group_name, begin_time, end_time, status, last_error, assigned_by`;
@@ -44,6 +48,12 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams;
     const scope = params.get('scope') === 'all' ? 'all' : 'active';
     const search = (params.get('search') || '').trim().slice(0, 64);
+    // Optional paging: without "page" the first LIST_LIMIT rows come back as before
+    const pageParam = parseInt(params.get('page') || '', 10);
+    const paged = Number.isFinite(pageParam) && pageParam >= 1;
+    const page = paged ? pageParam : 1;
+    const pageSizeParam = parseInt(params.get('pageSize') || '', 10);
+    const pageSize = Number.isFinite(pageSizeParam) ? Math.min(Math.max(pageSizeParam, 1), MAX_PAGE_SIZE) : 20;
 
     const where: string[] = [];
     const values: string[] = [];
@@ -55,9 +65,24 @@ export async function GET(request: Request) {
 
     try {
         const pool = await getVisitorDbConnection();
+        const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+        if (paged) {
+            // Cards in use by card number (numbers in number order), History newest first
+            const orderSql = scope === 'active' ? 'ORDER BY LENGTH(card_no), card_no, assigned_at DESC' : 'ORDER BY assigned_at DESC';
+            const [{ rows }, { rows: countRows }] = await Promise.all([
+                pool.query<AccessAssignmentRow>(
+                    `SELECT ${ASSIGNMENT_COLUMNS} FROM visitor_access_assignments ${whereSql} ${orderSql}
+                     LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+                    values
+                ),
+                pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM visitor_access_assignments ${whereSql}`, values),
+            ]);
+            const response: AccessAssignmentsResponse = { assignments: rows.map(fromAssignmentRow), total: countRows[0]?.n ?? 0, page, pageSize };
+            return NextResponse.json(response, { status: 200 });
+        }
         const { rows } = await pool.query<AccessAssignmentRow>(
             `SELECT ${ASSIGNMENT_COLUMNS} FROM visitor_access_assignments
-             ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+             ${whereSql}
              ORDER BY assigned_at DESC LIMIT ${LIST_LIMIT}`,
             values
         );
@@ -94,6 +119,7 @@ export async function POST(request: Request) {
 
     let pool: Awaited<ReturnType<typeof getVisitorDbConnection>>;
     let previous: AccessAssignmentRow | undefined;
+    const warnings: string[] = [];
     try {
         pool = await getVisitorDbConnection();
         const { rows: active } = await pool.query<AccessAssignmentRow>(
@@ -116,6 +142,22 @@ export async function POST(request: Request) {
             (previous.privilege_group_id ?? '') === p.privilegeGroupId
         ) {
             return NextResponse.json({ error: `${p.visitorCode} already holds card ${p.cardNo} in this department` }, { status: 409 });
+        }
+        if (!previous) {
+            const { rows: recent } = await pool.query<{ minutes: number }>(
+                `SELECT FLOOR(EXTRACT(EPOCH FROM (NOW() - revoked_at)) / 60)::int AS minutes
+                 FROM visitor_access_assignments
+                 WHERE status = 'revoked' AND visitor_code = $1 AND card_no = $2
+                   AND revoked_at > NOW() - make_interval(mins => $3)
+                 ORDER BY revoked_at DESC LIMIT 1`,
+                [p.visitorCode, p.cardNo, RECENT_REVOKE_MINUTES]
+            );
+            if (recent[0]) {
+                warnings.push(
+                    `This card was revoked from the same visitor ${recent[0].minutes} min ago; some doors may still be removing the old copy. ` +
+                    'If a door rejects it, use Re-apply in Cards in use instead of revoking again.'
+                );
+            }
         }
     } catch (err) {
         return accessErrorResponse(err, 'POST assignments (prepare)');
@@ -175,6 +217,16 @@ export async function POST(request: Request) {
         return accessErrorResponse(err, 'POST assignments (HikCentral)');
     }
 
+    // ---- Push to the doors now (the card is saved either way) ----
+    if (personId) {
+        try {
+            await reapplyPersons([personId]);
+        } catch (err) {
+            console.warn(`[access-door] could not start applying ${p.visitorCode} to the devices:`, err);
+            warnings.push(`Card saved, but applying it to the doors could not be started (${errorMessage(err)}). Use Re-apply in Cards in use.`);
+        }
+    }
+
     // ---- Record ----
     const client = await pool.connect();
     try {
@@ -191,7 +243,9 @@ export async function POST(request: Request) {
             insertValues(p, personId, 'active', null, auth.user)
         );
         await client.query('COMMIT');
-        return NextResponse.json({ assignment: fromAssignmentRow(rows[0]) }, { status: 201 });
+        const response: AccessAssignmentResponse = { assignment: fromAssignmentRow(rows[0]) };
+        if (warnings.length > 0) response.warning = warnings.join(' ');
+        return NextResponse.json(response, { status: 201 });
     } catch (err) {
         await client.query('ROLLBACK');
         console.error('[access-door] card assigned in HikCentral but not recorded:', p.visitorCode, p.cardNo, err);

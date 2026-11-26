@@ -11,6 +11,7 @@ import type {
     AccessAssignmentsResponse,
     AccessCheckResponse,
     AccessOptionsResponse,
+    AccessReapplyResponse,
     AccessSettings,
     AccessSettingsResponse,
     AssignCardPayload,
@@ -70,13 +71,23 @@ export const accessDoorApi = {
         return (await handleResponse<AccessAssignmentsResponse>(res, 'Failed to load card assignments')).assignments;
     },
 
-    async assign(payload: AssignCardPayload): Promise<AccessAssignment> {
+    /** One page of Cards in use (sorted by card number) or History (newest first), with the total */
+    async listAssignmentsPage(scope: 'active' | 'all', search: string, page: number, pageSize: number): Promise<Required<AccessAssignmentsResponse>> {
+        const query = new URLSearchParams({ scope, page: String(page), pageSize: String(pageSize) });
+        if (search.trim()) query.set('search', search.trim());
+        const res = await fetch(`${BASE}/assignments?${query.toString()}`, { cache: 'no-store' });
+        const data = await handleResponse<AccessAssignmentsResponse>(res, 'Failed to load card assignments');
+        return { assignments: data.assignments, total: data.total ?? data.assignments.length, page: data.page ?? page, pageSize: data.pageSize ?? pageSize };
+    },
+
+    /** The assignment, plus a warning when something needs attention */
+    async assign(payload: AssignCardPayload): Promise<AccessAssignmentResponse> {
         const res = await fetch(`${BASE}/assignments`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
         });
-        return (await handleResponse<AccessAssignmentResponse>(res, 'Failed to assign the card')).assignment;
+        return handleResponse<AccessAssignmentResponse>(res, 'Failed to assign the card');
     },
 
     async revoke(id: string): Promise<AccessAssignment> {
@@ -102,6 +113,16 @@ export const accessDoorApi = {
             body: JSON.stringify({ cardNo, personId }),
         });
         return handleResponse<CardReleaseResponse>(res, 'Failed to remove the card');
+    },
+
+    /** Pushes an active card to the doors again (nothing is deleted) */
+    async reapply(id: string): Promise<AccessReapplyResponse> {
+        const res = await fetch(`${BASE}/assignments/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reapply' }),
+        });
+        return handleResponse<AccessReapplyResponse>(res, 'Failed to apply the card again');
     },
 
     async check(id: string): Promise<AccessCheckResponse> {

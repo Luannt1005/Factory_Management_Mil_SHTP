@@ -8,6 +8,7 @@ import StudioModal, { studioInputClass, studioPrimaryButtonClass, studioSecondar
 
 type CheckState = AccessCheckResponse | { error: string } | 'loading';
 type RevokeState = { state: 'working' } | { state: 'error'; message: string };
+type ReapplyState = 'loading' | { message: string } | { error: string };
 
 const STATUS_PILL: Record<AccessAssignment['status'], string> = {
     active: 'bg-green-50 text-green-700 border-green-200',
@@ -16,10 +17,7 @@ const STATUS_PILL: Record<AccessAssignment['status'], string> = {
     replaced: 'bg-gray-50 text-gray-500 border-gray-200',
 };
 
-/** Card numbers sort numerically when they are numbers ("9" before "10") */
-function compareCardNo(a: string, b: string): number {
-    return a.localeCompare(b, undefined, { numeric: true });
-}
+const PAGE_SIZE = 20;
 
 function canRevoke(a: AccessAssignment): boolean {
     return a.status === 'active' || a.status === 'failed';
@@ -47,18 +45,34 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
     const [revoking, setRevoking] = useState<Record<string, RevokeState>>({});
     const [running, setRunning] = useState(false);
     const [checks, setChecks] = useState<Record<string, CheckState>>({});
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
+    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const [reapplies, setReapplies] = useState<Record<string, ReapplyState>>({});
 
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const rows = await accessDoorApi.listAssignments(scope, search);
-            setList(scope === 'active' ? [...rows].sort((a, b) => compareCardNo(a.cardNo, b.cardNo)) : rows);
+            const data = await accessDoorApi.listAssignmentsPage(scope, search, page, PAGE_SIZE);
+            // A page that emptied (cards revoked, search narrowed) goes back to the last page that has rows
+            const lastPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+            if (page > lastPage) {
+                setPage(lastPage);
+                return;
+            }
+            setList(data.assignments);
+            setTotal(data.total);
             setError(null);
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Failed to load card assignments');
         } finally {
             setLoading(false);
         }
+    }, [scope, search, page]);
+
+    // Another tab or another search starts from the first page
+    useEffect(() => {
+        setPage(1);
     }, [scope, search]);
 
     useEffect(() => {
@@ -109,6 +123,17 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
         await onChanged();
     };
 
+    /** Pushes the card to the doors again: the first thing to try when a visitor's card is rejected at a door */
+    const handleReapply = async (a: AccessAssignment) => {
+        setReapplies((prev) => ({ ...prev, [a.id]: 'loading' }));
+        try {
+            const result = await accessDoorApi.reapply(a.id);
+            setReapplies((prev) => ({ ...prev, [a.id]: result }));
+        } catch (err) {
+            setReapplies((prev) => ({ ...prev, [a.id]: { error: err instanceof Error ? err.message : 'Re-apply failed' } }));
+        }
+    };
+
     const handleCheck = async (a: AccessAssignment) => {
         setChecks((prev) => ({ ...prev, [a.id]: 'loading' }));
         try {
@@ -144,7 +169,7 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                     aria-label="Search cards"
                 />
                 <span className="whitespace-nowrap text-xs font-semibold text-gray-500">
-                    {loading ? 'Loading…' : `${list.length} ${scope === 'active' ? `card${list.length === 1 ? '' : 's'} in use` : 'records'}`}
+                    {loading ? 'Loading…' : `${total} ${scope === 'active' ? `card${total === 1 ? '' : 's'} in use` : 'records'}`}
                 </span>
                 <button
                     type="button"
@@ -169,7 +194,8 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                                     onChange={(e) => setTicked(e.target.checked ? new Set(revocable.map((a) => a.id)) : new Set())}
                                     disabled={revocable.length === 0 || running}
                                     className="h-3.5 w-3.5 cursor-pointer accent-mwk"
-                                    aria-label="Tick all cards"
+                                    aria-label="Tick all cards on this page"
+                                    title="Tick all cards on this page"
                                 />
                             </th>
                             <th className="px-3 py-2.5">Card No.</th>
@@ -244,10 +270,29 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                                         </td>
                                         <td className="px-3 py-2.5 text-right">
                                             {a.status === 'active' && (
-                                                <button type="button" className="cursor-pointer font-bold text-gray-500 hover:text-gray-900" onClick={() => handleCheck(a)} disabled={check === 'loading'}>
-                                                    Check
-                                                </button>
+                                                <div className="flex justify-end gap-3 whitespace-nowrap">
+                                                    <button
+                                                        type="button"
+                                                        className="cursor-pointer font-bold text-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+                                                        onClick={() => handleReapply(a)}
+                                                        disabled={reapplies[a.id] === 'loading'}
+                                                        title="Push this card to the doors again (nothing is deleted). Use it when a door rejects the card."
+                                                    >
+                                                        Re-apply
+                                                    </button>
+                                                    <button type="button" className="cursor-pointer font-bold text-gray-500 hover:text-gray-900" onClick={() => handleCheck(a)} disabled={check === 'loading'}>
+                                                        Check
+                                                    </button>
+                                                </div>
                                             )}
+                                            {reapplies[a.id] === 'loading' && <p className="mt-1 text-[11px] text-gray-500">Sending to the doors…</p>}
+                                            {(() => {
+                                                const re = reapplies[a.id];
+                                                if (!re || re === 'loading') return null;
+                                                return 'error' in re
+                                                    ? <p className="mt-1 max-w-[220px] text-left text-[11px] text-red-600">{re.error}</p>
+                                                    : <p className="mt-1 max-w-[220px] text-left text-[11px] text-blue-700">{re.message}</p>;
+                                            })()}
                                             {check === 'loading' && <p className="mt-1 text-[11px] text-gray-500">Checking…</p>}
                                             {check && check !== 'loading' && 'error' in check && <p className="mt-1 max-w-[220px] text-left text-[11px] text-red-600">{check.error}</p>}
                                             {check && check !== 'loading' && 'failures' in check && (
@@ -272,6 +317,48 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                 </table>
             </div>
 
+            {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-gray-50/50 px-4 py-3">
+                    <span className="text-xs font-semibold text-gray-500">
+                        {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                        <button
+                            type="button"
+                            disabled={page === 1 || loading}
+                            onClick={() => setPage(page - 1)}
+                            className="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            Previous
+                        </button>
+                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                            .filter((n) => n === 1 || n === totalPages || (n >= page - 2 && n <= page + 2))
+                            .map((n, idx, arr) => (
+                                <div key={n} className="flex items-center gap-1.5">
+                                    {idx > 0 && n - arr[idx - 1] > 1 && <span className="select-none px-1 text-xs font-bold text-gray-400">...</span>}
+                                    <button
+                                        type="button"
+                                        onClick={() => setPage(n)}
+                                        disabled={loading}
+                                        aria-current={page === n ? 'page' : undefined}
+                                        className={`h-8 w-8 cursor-pointer rounded-lg text-[11px] font-black transition-all ${page === n ? 'bg-mwk text-white shadow-md' : 'border border-gray-300 bg-white text-gray-600 hover:border-gray-400'}`}
+                                    >
+                                        {n}
+                                    </button>
+                                </div>
+                            ))}
+                        <button
+                            type="button"
+                            disabled={page === totalPages || loading}
+                            onClick={() => setPage(page + 1)}
+                            className="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-600 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            Next
+                        </button>
+                    </div>
+                </div>
+            )}
+
             <StudioModal
                 open={confirmOpen}
                 eyebrow="Access Door"
@@ -286,6 +373,9 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
             >
                 <p className="mb-3 text-sm text-gray-600">
                     Each visitor is deleted from HikCentral, so these cards stop opening doors and can be given to other visitors.
+                </p>
+                <p className="mb-3 rounded-lg border border-orange-200 bg-orange-50 p-2 text-xs text-orange-700">
+                    Card rejected at a door? Do not revoke and assign it again: press <b>Re-apply</b> on the card instead.
                 </p>
                 <ul className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 text-xs">
                     {tickedRows.map((a) => (

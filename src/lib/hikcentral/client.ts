@@ -326,6 +326,20 @@ export async function removePersonFromAccessLevel(privilegeGroupId: string, pers
 // Applying to devices
 // ===============================
 
+/**
+ * Asks the platform to push these persons (card, validity, access levels) to the devices now instead
+ * of waiting for its own auto-apply. Asynchronous: the outcome shows up in applicationResult.
+ * Failed persons are included, so a visitor whose card failed on a door is retried too.
+ */
+export async function reapplyPersons(personIds: string[]): Promise<void> {
+    const ids = personIds.map((id) => id.trim()).filter(Boolean);
+    if (ids.length === 0) return;
+    await hikRequest('/artemis/api/visitor/v1/auth/reapplication', {
+        ImmediateDownload: 0,
+        personIds: ids.join(','),
+    });
+}
+
 const ERROR_ITEM_LABELS: Record<string, string> = {
     '0': 'Device exception',
     '1': 'Incorrect card information',

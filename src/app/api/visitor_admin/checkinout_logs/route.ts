@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getVisitorDbConnection } from '@/lib/visitor-db';
+import { closeStaleDaysSafe } from '../checkinout/_daily';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import { hasPageAccess } from '@/lib/auth-server';
@@ -31,6 +32,8 @@ export async function GET(request: Request) {
         const offset = isExport ? 0 : Math.max(0, (page - 1) * limit);
 
         const visitorPool = await getVisitorDbConnection();
+        // Days left open before today show up as AUTO_CHECK_OUT (23:59)
+        await closeStaleDaysSafe(visitorPool);
 
         // Ensure table exists safely
         await visitorPool.query(`

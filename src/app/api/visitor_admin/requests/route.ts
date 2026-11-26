@@ -10,6 +10,12 @@ import { isVisitorAdmin } from '@/utils/visitorRoles';
 
 /** Printing is recorded from this day on: earlier visits have no print history, so they are not "not printed" */
 const CARD_TRACKING_START = '2026-11-04';
+
+/** Vietnamese letters and their plain form: the database has no unaccent extension */
+const ACCENTED = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+const PLAIN = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+/** Lower-case, accent-free form of a SQL text expression, for "nguyen van a" to find "Nguyễn Văn A" */
+const foldSql = (expr: string) => `translate(lower(${expr}), '${ACCENTED}', '${PLAIN}')`;
 const VISITOR_COUNT_SQL = `GREATEST(CASE WHEN r.visitors IS NULL OR r.visitors = '' THEN 1 ELSE json_array_length(r.visitors::json) END, 1)`;
 const PRINTED_MATCH_SQL = `LEFT(cp.visitor_code, LENGTH(r.id::text) + 1) = UPPER(r.id::text) || 'V'`;
 const ASSIGNED_MATCH_SQL = `a.status = 'active' AND LEFT(UPPER(a.visitor_code), LENGTH(r.id::text) + 1) = UPPER(r.id::text) || 'V'`;
@@ -36,6 +42,7 @@ export async function GET(request: Request) {
         const tab = searchParams.get('tab');
         const code = searchParams.get('code');
         const visitorCode = searchParams.get('visitorCode');
+        const visitorName = searchParams.get('visitorName');
         const status = searchParams.get('status');
         const site = searchParams.get('site');
         const submitter = searchParams.get('submitter');
@@ -108,6 +115,14 @@ export async function GET(request: Request) {
             // Visitor codes are not stored: "<request id>V<position in the visitor list>"
             conditions.push(`EXISTS (SELECT 1 FROM generate_series(1, ${VISITOR_COUNT_SQL}) AS n WHERE STRPOS(UPPER(r.id::text) || 'V' || n, $${paramCount}) > 0)`);
             queryParams.push(visitorCode.trim().replace(/^#/, '').toUpperCase());
+            paramCount += 1;
+        }
+
+        if (visitorName && visitorName.trim()) {
+            // Any visitor of the request whose name contains the text, accents and case ignored
+            conditions.push(`EXISTS (SELECT 1 FROM json_array_elements(CASE WHEN r.visitors IS NULL OR r.visitors = '' THEN '[]'::json ELSE r.visitors::json END) AS v
+                WHERE STRPOS(${foldSql(`COALESCE(v->>'name', '')`)}, ${foldSql(`$${paramCount}`)}) > 0)`);
+            queryParams.push(visitorName.trim().replace(/\s+/g, ' ').slice(0, 100));
             paramCount += 1;
         }
 

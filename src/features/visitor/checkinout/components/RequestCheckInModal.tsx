@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import type { VisitorRequestData as RequestData } from '@/types/visitor.types';
 import type { CheckInOutAction, CheckInOutRequestRecord, CheckInOutVisitorRecord, PrintableRequest } from '@/types/checkinout.types';
 import CardStatusCell from './CardStatusCell';
+import { AutoCheckOutBadge, VisitDaysButton } from './DailyCheckInParts';
 
 export interface RequestCheckInModalProps {
     isOpen: boolean;
@@ -15,6 +16,14 @@ export interface RequestCheckInModalProps {
     onPrintRequest: (request: PrintableRequest) => void;
     /** Visitor admins only */
     onReverseIssueCard?: (requestId: string, v: CheckInOutVisitorRecord, requestCode?: string) => Promise<void>;
+    /** False for Security: ISSUE is shown but cannot be pressed */
+    canIssueCards?: boolean;
+    /** Saves a card number typed by hand in Card Status */
+    onSaveCardNumber?: (requestId: string, v: CheckInOutVisitorRecord, cardNumber: string, requestCode?: string) => Promise<void>;
+    /** A past (or future) day is shown: check-in, check-out and reset are off */
+    actionsLocked?: boolean;
+    /** Opens the day-by-day check-in history of a visitor */
+    onOpenDays?: (request: CheckInOutRequestRecord, v: CheckInOutVisitorRecord) => void;
     onAction: (requestId: string, v: CheckInOutVisitorRecord, action: CheckInOutAction, requestCode?: string) => Promise<void>;
     actionLoading: string | null;
     isSecurity?: boolean;
@@ -32,6 +41,10 @@ export default function RequestCheckInModal({
     onIssueCard,
     onPrintRequest,
     onReverseIssueCard,
+    canIssueCards = true,
+    onSaveCardNumber,
+    actionsLocked = false,
+    onOpenDays,
     onAction,
     actionLoading,
     isSecurity,
@@ -208,7 +221,7 @@ export default function RequestCheckInModal({
                         <div className="flex items-center gap-2">
                             {pendingVisitors.length > 0 && (
                                 <button
-                                    disabled={bulkLoading}
+                                    disabled={bulkLoading || actionsLocked}
                                     onClick={handleCheckInAll}
                                     className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-mwk px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-mwk-hover disabled:cursor-not-allowed disabled:opacity-50"
                                 >
@@ -218,7 +231,7 @@ export default function RequestCheckInModal({
                             )}
                             {checkedInVisitors.length > 0 && (
                                 <button
-                                    disabled={bulkLoading}
+                                    disabled={bulkLoading || actionsLocked}
                                     onClick={handleCheckOutAll}
                                     className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
@@ -274,6 +287,8 @@ export default function RequestCheckInModal({
                                                         canPrint={canPrintCards}
                                                         onIssue={() => onIssueCard(request.requestId, v, request.requestCode)}
                                                         onReverse={onReverseIssueCard ? () => onReverseIssueCard(request.requestId, v, request.requestCode) : undefined}
+                                                        canIssue={canIssueCards}
+                                                        onSaveCardNumber={onSaveCardNumber ? (cardNumber) => onSaveCardNumber(request.requestId, v, cardNumber, request.requestCode) : undefined}
                                                         onPrint={() => onPrintRequest(request)}
                                                     />
                                                 </td>
@@ -284,12 +299,15 @@ export default function RequestCheckInModal({
                                                     </span>
                                                 </td>
                                                 <td className="text-gray-600">{v.checkInTime ? formatDateTime(v.checkInTime) : '-'}</td>
-                                                <td className="text-gray-600">{v.checkOutTime ? formatDateTime(v.checkOutTime) : '-'}</td>
+                                                <td className="text-gray-600">
+                                                    {v.checkOutTime ? formatDateTime(v.checkOutTime) : '-'}
+                                                    {(v as CheckInOutVisitorRecord).autoCheckedOut && <AutoCheckOutBadge />}
+                                                </td>
                                                 <td className="sticky right-0 bg-white transition-colors group-hover:bg-gray-50 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]">
                                                     <div className="flex items-center justify-end gap-1.5">
                                                         {v.checkInOutStatus === 'PENDING' && (
                                                             <button
-                                                                disabled={isLoading}
+                                                                disabled={isLoading || actionsLocked}
                                                                 onClick={() => onAction(request.requestId, v, 'CHECK_IN', request.requestCode)}
                                                                 className="inline-flex min-w-[88px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-mwk px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-mwk-hover disabled:cursor-not-allowed disabled:opacity-50"
                                                             >
@@ -298,7 +316,7 @@ export default function RequestCheckInModal({
                                                         )}
                                                         {v.checkInOutStatus === 'CHECKED_IN' && (
                                                             <button
-                                                                disabled={isLoading}
+                                                                disabled={isLoading || actionsLocked}
                                                                 onClick={() => onAction(request.requestId, v, 'CHECK_OUT', request.requestCode)}
                                                                 className="inline-flex min-w-[88px] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[11px] font-bold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                                                             >
@@ -313,7 +331,7 @@ export default function RequestCheckInModal({
 
                                                         {!isSecurity && !isReceptionist && (
                                                             <button
-                                                                disabled={isLoading || v.checkInOutStatus === 'PENDING'}
+                                                                disabled={isLoading || actionsLocked || v.checkInOutStatus === 'PENDING'}
                                                                 onClick={() => {
                                                                     if (window.confirm(`Reset status for ${v.visitorName}?`)) {
                                                                         onAction(request.requestId, v, 'RESET', request.requestCode);
@@ -327,6 +345,9 @@ export default function RequestCheckInModal({
                                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                                                                 </svg>
                                                             </button>
+                                                        )}
+                                                        {onOpenDays && 'visitors' in request && (
+                                                            <VisitDaysButton days={(v as CheckInOutVisitorRecord).checkInDays} onClick={() => onOpenDays(request as CheckInOutRequestRecord, v)} />
                                                         )}
                                                     </div>
                                                 </td>

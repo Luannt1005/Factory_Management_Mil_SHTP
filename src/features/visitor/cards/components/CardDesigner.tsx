@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { CardBox, CardCustomText, CardPresetSettings, CardSelection, VisitorCardData } from '@/types/visitor-card.types';
-import { CARD_ELEMENT_KEYS, CARD_ELEMENT_LABELS, CUSTOM_TEXT_MAX_LENGTH, clampToCard } from '@/features/visitor/cards/utils/cardPresetSettings';
+import { CARD_ELEMENT_KEYS, CARD_ELEMENT_LABELS, CUSTOM_TEXT_MAX_LENGTH, MIN_TEXT_HEIGHT_MM, clampToCard } from '@/features/visitor/cards/utils/cardPresetSettings';
 import VisitorCard, { boxStyle, customTextClass, textStyle } from './VisitorCard';
 
 /** CSS pixels per millimetre at 96 dpi */
@@ -92,7 +92,7 @@ export default function CardDesigner({
         } else {
             onChange({
                 ...settings,
-                customTexts: settings.customTexts.map((t) => (t.id === sel.id ? clampToCard({ ...t, ...next }, size) : t)),
+                customTexts: settings.customTexts.map((t) => (t.id === sel.id ? clampToCard({ ...t, ...next }, size, false, MIN_TEXT_HEIGHT_MM) : t)),
             });
         }
     };
@@ -104,7 +104,7 @@ export default function CardDesigner({
         const h = needed > t.h ? Math.min(size.heightMm - t.y, Math.ceil(needed * 2) / 2) : t.h;
         onChange({
             ...settings,
-            customTexts: settings.customTexts.map((c) => (c.id === t.id ? clampToCard({ ...c, text: text.slice(0, CUSTOM_TEXT_MAX_LENGTH), h }, size) : c)),
+            customTexts: settings.customTexts.map((c) => (c.id === t.id ? clampToCard({ ...c, text: text.slice(0, CUSTOM_TEXT_MAX_LENGTH), h }, size, false, MIN_TEXT_HEIGHT_MM) : c)),
         });
     };
 

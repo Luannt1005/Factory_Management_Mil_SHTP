@@ -98,6 +98,8 @@ export interface GetVisitorAdminRequestsParams {
     code?: string;
     /** Finds the request of a visitor code, e.g. V04112607V2 (part of the code also matches) */
     visitorCode?: string;
+    /** Any visitor of the request whose name contains this text (accents and case ignored) */
+    visitorName?: string;
     submitter?: string;
     status?: string;
     /** Comma list of not_printed, printed, assigned */

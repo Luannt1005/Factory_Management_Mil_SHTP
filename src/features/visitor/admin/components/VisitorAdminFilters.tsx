@@ -6,6 +6,8 @@ export interface VisitorAdminFiltersProps {
     activeTab: 'general' | 'interviewee';
     code: string;
     onCodeChange: (val: string) => void;
+    visitorName: string;
+    onVisitorNameChange: (val: string) => void;
     submitter: string;
     onSubmitterChange: (val: string) => void;
     /** Visit date range (preset or custom From - To) */
@@ -68,6 +70,8 @@ export default function VisitorAdminFilters({
     activeTab,
     code,
     onCodeChange,
+    visitorName,
+    onVisitorNameChange,
     submitter,
     onSubmitterChange,
     visitDates,
@@ -97,6 +101,20 @@ export default function VisitorAdminFilters({
 }: VisitorAdminFiltersProps) {
     const [localCode, setLocalCode] = useState(code);
     const [localSubmitter, setLocalSubmitter] = useState(submitter);
+    const [localVisitorName, setLocalVisitorName] = useState(visitorName);
+
+    useEffect(() => {
+        setLocalVisitorName(visitorName);
+    }, [visitorName]);
+
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            if (localVisitorName !== visitorName) {
+                onVisitorNameChange(localVisitorName);
+            }
+        }, 400);
+        return () => clearTimeout(timer);
+    }, [localVisitorName, visitorName, onVisitorNameChange]);
 
     useEffect(() => {
         setLocalCode(code);
@@ -134,6 +152,7 @@ export default function VisitorAdminFilters({
         sites.length > 0 ||
         categories.length > 0 ||
         localCode ||
+        localVisitorName ||
         localSubmitter ||
         statusFilters.length > 0 ||
         cardStatuses.length > 0
@@ -149,6 +168,16 @@ export default function VisitorAdminFilters({
                         value={localCode}
                         onChange={(e) => setLocalCode(e.target.value)}
                         placeholder="e.g. V04112607V2"
+                        className="w-full px-3 py-2 bg-white border border-gray-300 rounded text-sm h-[38px] focus:outline-none focus:border-mwk transition-all"
+                    />
+                </div>
+                <div className="flex-1 min-w-[130px] max-w-[190px]">
+                    <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Visitor Name</label>
+                    <input
+                        type="text"
+                        value={localVisitorName}
+                        onChange={(e) => setLocalVisitorName(e.target.value)}
+                        placeholder="e.g. Nguyen Van A"
                         className="w-full px-3 py-2 bg-white border border-gray-300 rounded text-sm h-[38px] focus:outline-none focus:border-mwk transition-all"
                     />
                 </div>

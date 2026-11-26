@@ -149,13 +149,24 @@ export interface AssignCardPayload {
 
 export interface AccessAssignmentsResponse {
     assignments: AccessAssignment[];
+    /** Only when a page was asked for */
+    total?: number;
+    page?: number;
+    pageSize?: number;
 }
 
 export interface AccessAssignmentResponse {
     assignment: AccessAssignment;
+    /** Assigned, but something needs attention (applying to the doors not started, card revoked minutes ago) */
+    warning?: string;
 }
 
-export type AccessAssignmentAction = 'revoke' | 'check';
+export type AccessAssignmentAction = 'revoke' | 'check' | 'reapply';
+
+/** Re-apply: the platform was asked to push this visitor's card to the doors again */
+export interface AccessReapplyResponse {
+    message: string;
+}
 
 /** One device-side failure reported by HikCentral for the visitor */
 export interface AccessApplicationFailure {

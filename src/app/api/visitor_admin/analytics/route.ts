@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { NextResponse } from 'next/server';
 import { getVisitorDbConnection } from '@/lib/visitor-db';
+import { closeStaleDaysSafe } from '../checkinout/_daily';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import { hasPageAccess } from '@/lib/auth-server';
@@ -25,6 +26,8 @@ export async function GET(request: Request) {
         }
 
         const visitorPool = await getVisitorDbConnection();
+        // "Currently present" must not count visitors left checked in on an earlier day
+        await closeStaleDaysSafe(visitorPool);
         const url = new URL(request.url);
         const startDate = url.searchParams.get('startDate');
         const endDate = url.searchParams.get('endDate');

@@ -36,6 +36,7 @@ export default function AdminDashboard() {
     const [sites, setSites] = useState<string[]>([]);
     const [categories, setCategories] = useState<string[]>([]);
     const [code, setCode] = useState('');
+    const [visitorName, setVisitorName] = useState('');
     const [submitter, setSubmitter] = useState('');
     const [statusFilters, setStatusFilters] = useState<string[]>([]);
     const [cardStatuses, setCardStatuses] = useState<string[]>([]);
@@ -51,7 +52,7 @@ export default function AdminDashboard() {
 
     useEffect(() => {
         fetchRequests(1);
-    }, [visitDates, completeDates, submitDates, sites, categories, code, submitter, statusFilters, cardStatuses, activeTab]);
+    }, [visitDates, completeDates, submitDates, sites, categories, code, visitorName, submitter, statusFilters, cardStatuses, activeTab]);
 
     const fetchRequests = async (page: number) => {
         setLoading(true);
@@ -70,6 +71,7 @@ export default function AdminDashboard() {
                 site: sites.length > 0 ? sites.join(',') : undefined,
                 category: categories.length > 0 ? categories.join(',') : undefined,
                 visitorCode: code || undefined,
+                visitorName: visitorName || undefined,
                 submitter: submitter || undefined,
                 status: statusFilters.length > 0 ? statusFilters.join(',') : undefined,
                 cardStatus: cardStatuses.length > 0 ? cardStatuses.join(',') : undefined,
@@ -117,6 +119,7 @@ export default function AdminDashboard() {
                 site: sites.length > 0 ? sites.join(',') : undefined,
                 category: categories.length > 0 ? categories.join(',') : undefined,
                 visitorCode: code || undefined,
+                visitorName: visitorName || undefined,
                 submitter: submitter || undefined,
                 status: statusFilters.length > 0 ? statusFilters.join(',') : undefined,
                 cardStatus: cardStatuses.length > 0 ? cardStatuses.join(',') : undefined,
@@ -372,6 +375,7 @@ export default function AdminDashboard() {
         setSites([]);
         setCategories([]);
         setCode('');
+        setVisitorName('');
         setSubmitter('');
         setStatusFilters([]);
         setCardStatuses([]);
@@ -416,6 +420,8 @@ export default function AdminDashboard() {
                 activeTab={activeTab}
                 code={code}
                 onCodeChange={setCode}
+                visitorName={visitorName}
+                onVisitorNameChange={setVisitorName}
                 submitter={submitter}
                 onSubmitterChange={setSubmitter}
                 visitDates={visitDates}

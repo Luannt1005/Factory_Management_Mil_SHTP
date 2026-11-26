@@ -7,12 +7,14 @@ import CheckInOutFilters from '@/features/visitor/checkinout/components/CheckInO
 import VisitorViewTable from '@/features/visitor/checkinout/components/VisitorViewTable';
 import GroupViewTable from '@/features/visitor/checkinout/components/GroupViewTable';
 import RequestCheckInModal from '@/features/visitor/checkinout/components/RequestCheckInModal';
+import VisitorDaysModal, { type VisitorDaysTarget } from '@/features/visitor/checkinout/components/VisitorDaysModal';
+import { localDayKey, statusDayFor } from '@/features/visitor/checkinout/utils/visitDays';
 import { getCardIssueStatus } from '@/features/visitor/checkinout/utils/cardIssueStatus';
 import { removeAccents } from '@/utils/string';
 import { formatDateShort, formatDateTime } from '@/utils/date';
 import { getCategoryBadgeClass } from '@/utils/badge';
 import { toCardRequestType } from '@/utils/visitorCategory';
-import { canPrintVisitorCards, isVisitorAdmin } from '@/utils/visitorRoles';
+import { canIssueVisitorCards, canPrintVisitorCards, isVisitorAdmin } from '@/utils/visitorRoles';
 import type {
     CheckInOutAction,
     CheckInOutFilterState,
@@ -41,6 +43,7 @@ export default function CheckInOutManagement() {
     const isReceptionist = user?.app_role_names?.includes('Receptionist') || false;
     const canPrintCards = canPrintVisitorCards(user);
     const canReverseIssue = isVisitorAdmin(user);
+    const canIssueCards = canIssueVisitorCards(user);
 
     const [history, setHistory] = useState<CheckInOutRequestRecord[]>([]);
     const [loading, setLoading] = useState(false);
@@ -71,6 +74,13 @@ export default function CheckInOutManagement() {
     const lastKeyTimeRef = useRef<number>(0);
 
     const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+    const [daysTarget, setDaysTarget] = useState<VisitorDaysTarget | null>(null);
+    // Today changes at midnight while the page stays open (the 15 s refresh picks it up)
+    const [today, setToday] = useState(() => localDayKey());
+    /** Check-in status is shown for one day: today, or the nearest day of the chosen range */
+    const statusDay = statusDayFor(filters.dates, today);
+    /** Only today can be checked in / out */
+    const actionsLocked = statusDay !== today;
     /** Only the newest load may write the list (an older one can finish later) */
     const fetchSeqRef = useRef(0);
     /** Bumped by every saved gate action: a load started before it may not contain that action yet */
@@ -87,6 +97,7 @@ export default function CheckInOutManagement() {
         if (!silent) setLoading(true);
         try {
             const data = await getCheckInOutHistory({
+                day: statusDay,
                 dateFrom: filters.dates.from || undefined,
                 dateTo: filters.dates.to || undefined,
                 limit: 500,
@@ -106,7 +117,7 @@ export default function CheckInOutManagement() {
         } finally {
             if (!silent) setLoading(false);
         }
-    }, [filters.dates, router]);
+    }, [filters.dates, statusDay, router]);
 
     useEffect(() => {
         fetchHistory();
@@ -119,6 +130,7 @@ export default function CheckInOutManagement() {
     }, [fetchHistory]);
     useEffect(() => {
         const refresh = () => {
+            setToday((prev) => (prev === localDayKey() ? prev : localDayKey()));
             if (document.hidden || actionBusyRef.current) return;
             fetchHistoryRef.current(true);
         };
@@ -138,10 +150,11 @@ export default function CheckInOutManagement() {
         setCurrentPage(1);
     }, [filters, statusFilters, cardStatuses, categories, sites, viewMode]);
 
-    const handleAction = async (requestId: string, v: CheckInOutVisitorRecord, action: CheckInOutAction, requestCode?: string) => {
+    /** typedCardNumber: UPDATE_CARD from the Card Status input */
+    const handleAction = async (requestId: string, v: CheckInOutVisitorRecord, action: CheckInOutAction, requestCode?: string, typedCardNumber?: string) => {
         setActionLoading(`${requestId}-${v.visitorIndex}`);
         try {
-            const cardNumber = v.cardNumber ?? '';
+            const cardNumber = typedCardNumber ?? v.cardNumber ?? '';
             const result = await performCheckInOutAction({
                 action,
                 requestId,
@@ -159,8 +172,9 @@ export default function CheckInOutManagement() {
             const applyResult = <T extends CheckInOutVisitorRecord>(visitor: T): T => {
                 if (visitor.visitorIndex !== v.visitorIndex) return visitor;
                 if (action === 'RESET') {
-                    // The server removes the whole check-in row, card and issue time included
-                    return { ...visitor, checkInOutStatus: 'PENDING', checkInTime: null, checkOutTime: null, cardNumber: undefined, cardIssuedAt: null };
+                    // Today's check-in / check-out only; the card covers the whole visit and stays
+                    const hadCheckIn = !!visitor.checkInTime;
+                    return { ...visitor, checkInOutStatus: 'PENDING', checkInTime: null, checkOutTime: null, autoCheckedOut: false, checkInDays: Math.max(0, (visitor.checkInDays ?? 0) - (hadCheckIn ? 1 : 0)) };
                 }
                 if (action === 'REVERSE_ISSUE_CARD') {
                     return { ...visitor, cardNumber: undefined, cardIssuedAt: null };
@@ -169,13 +183,18 @@ export default function CheckInOutManagement() {
                     return { ...visitor, cardNumber: result.cardNumber ?? undefined, cardIssuedAt: result.cardIssuedAt ?? nowIso };
                 }
                 if (action === 'UPDATE_CARD') {
-                    return { ...visitor, cardNumber };
+                    return { ...visitor, cardNumber: result.cardNumber ?? cardNumber, cardIssuedAt: result.cardIssuedAt ?? visitor.cardIssuedAt ?? nowIso };
+                }
+                if (action === 'CHECK_IN') {
+                    // A new day: no check-out yet
+                    return { ...visitor, cardNumber, checkInOutStatus: updatedStatus, checkInTime: nowIso, checkOutTime: null, autoCheckedOut: false, checkInDays: (visitor.checkInDays ?? 0) + 1 };
                 }
                 return {
                     ...visitor,
                     cardNumber,
                     checkInOutStatus: updatedStatus,
-                    [action === 'CHECK_IN' ? 'checkInTime' : 'checkOutTime']: nowIso
+                    checkOutTime: nowIso,
+                    autoCheckedOut: false
                 };
             };
 
@@ -186,7 +205,9 @@ export default function CheckInOutManagement() {
             setScannedRequest(prev => (!prev || prev.requestId !== requestId ? prev : { ...prev, visitors: prev.visitors?.map(applyResult) }));
         } catch (err: unknown) {
             console.error('Failed to perform check in/out:', err);
-            alert('Thao tác thất bại');
+            // 409: already checked in / out today (another gate may have done it): show it and reload
+            if (err instanceof CheckInOutApiError && err.status === 409) fetchHistoryRef.current(true);
+            alert(err instanceof CheckInOutApiError && (err.status === 403 || err.status === 409) && err.message ? err.message : 'Thao tác thất bại');
         } finally {
             setActionLoading(null);
         }
@@ -197,6 +218,17 @@ export default function CheckInOutManagement() {
 
     const handleReverseIssueCard = (requestId: string, v: CheckInOutVisitorRecord, requestCode?: string) =>
         handleAction(requestId, v, 'REVERSE_ISSUE_CARD', requestCode);
+
+    const handleOpenDays = (request: CheckInOutRequestRecord, v: CheckInOutVisitorRecord) =>
+        setDaysTarget({
+            visitorCode: v.visitorCode || `${request.requestId}V${v.visitorIndex + 1}`,
+            visitorName: v.visitorName,
+            startDate: request.startDate,
+            endDate: request.endDate,
+        });
+
+    const handleSaveCardNumber = (requestId: string, v: CheckInOutVisitorRecord, cardNumber: string, requestCode?: string) =>
+        handleAction(requestId, v, 'UPDATE_CARD', requestCode, cardNumber);
 
     /** Print page with every visitor of the request; the user comes back here to click Issue */
     const handlePrintRequest = (request: PrintableRequest) => {
@@ -458,6 +490,17 @@ export default function CheckInOutManagement() {
                     refreshSeconds={AUTO_REFRESH_MS / 1000}
                 />
 
+                {/* Which day the check-in status belongs to (a visit can last many days) */}
+                {(filters.dates.from !== today || filters.dates.to !== today) && (
+                    <div className={`flex flex-wrap items-center gap-2 border-b px-4 py-2 text-[11px] font-semibold ${actionsLocked ? 'border-orange-200 bg-orange-50 text-orange-800' : 'border-gray-200 bg-gray-50 text-gray-600'}`}>
+                        <span>
+                            Check-in status of <span className="font-extrabold">{formatDateShort(`${statusDay}T00:00:00`)}</span>
+                            {actionsLocked ? ' · view only. Choose Today to check visitors in or out.' : ' (today)'}
+                        </span>
+                        <span className="text-gray-400">Use the calendar button in Action to see every day of a visit.</span>
+                    </div>
+                )}
+
                 {/* List Container */}
                 <div className="p-0 relative min-h-[500px]">
                     {loading && history.length === 0 ? (
@@ -488,6 +531,10 @@ export default function CheckInOutManagement() {
                                     onIssueCard={handleIssueCard}
                                     onPrintRequest={handlePrintRequest}
                                     onReverseIssueCard={canReverseIssue ? handleReverseIssueCard : undefined}
+                                    canIssueCards={canIssueCards}
+                                    onSaveCardNumber={handleSaveCardNumber}
+                                    actionsLocked={actionsLocked}
+                                    onOpenDays={handleOpenDays}
                                     onAction={handleAction}
                                     actionLoading={actionLoading}
                                     isSecurity={isSecurity}
@@ -506,6 +553,10 @@ export default function CheckInOutManagement() {
                                     onIssueCard={handleIssueCard}
                                     onPrintRequest={handlePrintRequest}
                                     onReverseIssueCard={canReverseIssue ? handleReverseIssueCard : undefined}
+                                    canIssueCards={canIssueCards}
+                                    onSaveCardNumber={handleSaveCardNumber}
+                                    actionsLocked={actionsLocked}
+                                    onOpenDays={handleOpenDays}
                                     onAction={handleAction}
                                     actionLoading={actionLoading}
                                     isSecurity={isSecurity}
@@ -563,6 +614,8 @@ export default function CheckInOutManagement() {
                 )}
             </div>
 
+            <VisitorDaysModal target={daysTarget} onClose={() => setDaysTarget(null)} />
+
             {/* Request Check-In Modal */}
             <RequestCheckInModal
                 isOpen={isModalOpen}
@@ -575,6 +628,10 @@ export default function CheckInOutManagement() {
                 onIssueCard={handleIssueCard}
                 onPrintRequest={handlePrintRequest}
                 onReverseIssueCard={canReverseIssue ? handleReverseIssueCard : undefined}
+                canIssueCards={canIssueCards}
+                onSaveCardNumber={handleSaveCardNumber}
+                actionsLocked={actionsLocked}
+                onOpenDays={handleOpenDays}
                 onAction={handleAction}
                 actionLoading={actionLoading}
                 isSecurity={isSecurity}
