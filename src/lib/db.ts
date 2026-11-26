@@ -1,11 +1,12 @@
 
 import { Pool } from 'pg';
+import { readEnv, readPort } from './env';
 
-const dbServer = process.env.DB_SERVER || 'localhost';
-const dbPort = parseInt(process.env.DB_PORT || '5432', 10);
-const dbUser = process.env.DB_USER || 'postgres';
-const dbPassword = process.env.DB_PASSWORD || '';
-const dbName = process.env.DB_NAME || 'Orgchart_TTI_Mil';
+const dbServer = readEnv(['DB_SERVER'], 'DB');
+const dbPort = readPort(['DB_PORT'], 5432);
+const dbUser = readEnv(['DB_USER'], 'DB');
+const dbPassword = readEnv(['DB_PASSWORD'], 'DB');
+const dbName = readEnv(['DB_NAME'], 'DB');
 
 console.log(`[DB Config] Server: ${dbServer}, Port: ${dbPort}, User: ${dbUser ? '***' : 'missing'}, DB: ${dbName}`);
 

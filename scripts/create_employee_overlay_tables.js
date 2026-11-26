@@ -15,7 +15,7 @@ const { Pool } = require('pg');
  */
 const pool = new Pool({
     user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || '',
+    password: process.env.DB_PASSWORD,
     host: process.env.DB_SERVER || 'localhost',
     port: parseInt(process.env.DB_PORT || '5432', 10),
     database: process.env.DB_NAME || 'Orgchart_TTI_Mil',

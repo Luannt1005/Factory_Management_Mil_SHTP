@@ -1,10 +1,13 @@
 import { Pool } from 'pg';
+import { readEnv, readPort } from './env';
 
-const dbServer = process.env.DB_SERVER || '10.147.36.55';
-const dbPort = parseInt(process.env.DB_PORT || '5432', 10);
-const dbUser = process.env.DB_USER || 'postgres';
-const dbPassword = process.env.DB_PASSWORD || 'idmc';
-const dbName = 'Visitor_database'; // Hardcoded explicitly to match the external visitor project
+// Everything from .env.local: VISITOR_DB_* when the visitor database lives elsewhere, otherwise the shared DB_* server
+const dbServer = readEnv(['VISITOR_DB_SERVER', 'DB_SERVER'], 'Visitor DB');
+const dbPort = readPort(['VISITOR_DB_PORT', 'DB_PORT'], 5432);
+const dbUser = readEnv(['VISITOR_DB_USER', 'DB_USER'], 'Visitor DB');
+const dbPassword = readEnv(['VISITOR_DB_PASSWORD', 'DB_PASSWORD'], 'Visitor DB');
+// Database of the external visitor project
+const dbName = process.env.VISITOR_DB_NAME || 'Visitor_database';
 
 console.log(`[Visitor DB Config] Server: ${dbServer}, Port: ${dbPort}, User: ${dbUser ? '***' : 'missing'}, DB: ${dbName}`);
 

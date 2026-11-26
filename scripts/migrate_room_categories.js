@@ -3,8 +3,8 @@ require('dotenv').config({ path: '.env.local' });
 
 const pool = new Pool({
     user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD || 'idmc',
-    host: process.env.DB_SERVER || '10.147.36.55',
+    password: process.env.DB_PASSWORD,
+    host: process.env.DB_SERVER,
     port: parseInt(process.env.DB_PORT || '5432', 10),
     database: 'Visitor_database',
     ssl: false,

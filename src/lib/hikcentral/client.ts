@@ -395,3 +395,102 @@ export async function getApplicationStatus(personName: string): Promise<{ failur
     }
     return { failures, pendingCount };
 }
+
+// ===============================
+// Access records (card swipes)
+// ===============================
+
+export interface HikDoor {
+    doorIndexCode: string;
+    doorName: string;
+}
+
+/** A card swipe as returned by acs/v1/door/events */
+export interface HikDoorEvent {
+    eventId: string;
+    eventType: number;
+    eventTime: string;
+    personId: string;
+    personName: string;
+    cardNo: string;
+    doorName: string;
+    readerName: string;
+}
+
+const DOOR_CACHE_MS = 10 * 60 * 1000;
+/** door/events accepts at most 31 days per search */
+const EVENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const EVENT_PAGE_SIZE = 500;
+const FACTORY_OFFSET_MS = 7 * 60 * 60 * 1000;
+let doorCache: { at: number; doors: HikDoor[] } | null = null;
+
+/** Every access point (door); the list rarely changes, so it is kept for 10 minutes */
+export async function listDoors(): Promise<HikDoor[]> {
+    if (doorCache && Date.now() - doorCache.at < DOOR_CACHE_MS) return doorCache.doors;
+    const rows = await listAllPages<Record<string, unknown>>('/artemis/api/resource/v1/acsDoor/acsDoorList', {});
+    const doors = rows.map((r) => ({ doorIndexCode: text(r.doorIndexCode), doorName: text(r.doorName) })).filter((d) => d.doorIndexCode);
+    doorCache = { at: Date.now(), doors };
+    return doors;
+}
+
+/** Date -> "yyyy-MM-ddTHH:mm:ss+07:00" (factory time) */
+function toHikEventTime(d: Date): string {
+    return `${new Date(d.getTime() + FACTORY_OFFSET_MS).toISOString().slice(0, 19)}+07:00`;
+}
+
+function toDoorEvent(r: Record<string, unknown>): HikDoorEvent {
+    return {
+        eventId: text(r.eventId),
+        eventType: Number(r.eventType) || 0,
+        eventTime: text(r.eventTime),
+        personId: text(r.personId),
+        personName: text(r.personName),
+        cardNo: text(r.cardNo),
+        doorName: text(r.doorName),
+        readerName: text(r.readerName),
+    };
+}
+
+/**
+ * Card swipes at every door between two times, newest first, by event type and / or person name
+ * (HikCentral needs one of them; its personId / personCode filters are ignored, so callers filter
+ * the result by card number or person ID). Long periods are searched 30 days at a time.
+ * maxPages (of 500) is per 30-day window; truncated tells when it was reached.
+ */
+export async function searchDoorEvents(opts: {
+    from: Date;
+    to: Date;
+    eventType?: number;
+    personName?: string;
+    maxPages?: number;
+}): Promise<{ events: HikDoorEvent[]; truncated: boolean }> {
+    if (opts.eventType === undefined && !opts.personName) throw new Error('searchDoorEvents needs an event type or a person name');
+    const doors = await listDoors();
+    const doorIndexCodes = doors.map((d) => d.doorIndexCode);
+    if (doorIndexCodes.length === 0) return { events: [], truncated: false };
+    const maxPages = opts.maxPages ?? 10;
+    const events: HikDoorEvent[] = [];
+    let truncated = false;
+    for (let end = opts.to.getTime(); end > opts.from.getTime(); end -= EVENT_WINDOW_MS) {
+        const start = Math.max(opts.from.getTime(), end - EVENT_WINDOW_MS);
+        for (let pageNo = 1; pageNo <= maxPages; pageNo++) {
+            const data = await hikRequest<PagedData<Record<string, unknown>>>('/artemis/api/acs/v1/door/events', {
+                startTime: toHikEventTime(new Date(start)),
+                endTime: toHikEventTime(new Date(end)),
+                ...(opts.eventType !== undefined ? { eventType: opts.eventType } : {}),
+                ...(opts.personName ? { personName: opts.personName } : {}),
+                doorIndexCodes,
+                pageNo,
+                pageSize: EVENT_PAGE_SIZE,
+                sortField: 'SwipeTime',
+                orderType: 1,
+            });
+            const list = data?.list ?? [];
+            events.push(...list.map(toDoorEvent));
+            const seen = pageNo * EVENT_PAGE_SIZE;
+            if (list.length < EVENT_PAGE_SIZE || (data?.total !== undefined && seen >= data.total)) break;
+            if (pageNo === maxPages) truncated = true;
+        }
+    }
+    return { events, truncated };
+}

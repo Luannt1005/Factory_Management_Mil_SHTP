@@ -180,3 +180,41 @@ export interface AccessCheckResponse {
     /** Platform-wide counters of data not yet applied to devices */
     pendingCount: number | null;
 }
+
+/** One card swipe at a door (HikCentral access record) */
+export interface AccessSwipe {
+    eventId: string;
+    eventType: number;
+    /** ISO 8601 with offset, from HikCentral */
+    eventTime: string;
+    /** Access granted */
+    ok: boolean;
+    label: string;
+    doorName: string;
+    readerName: string;
+    cardNo: string;
+    personName: string;
+}
+
+/** Every swipe of one card assignment, newest first */
+export interface AccessSwipesResponse {
+    from: string;
+    to: string;
+    swipes: AccessSwipe[];
+    /** Too many records: only the newest are listed */
+    truncated: boolean;
+}
+
+/** A failed swipe of a visitor card, with the assignment that held the card */
+export interface AccessSwipeError extends AccessSwipe {
+    assignment: Pick<AccessAssignment, 'id' | 'visitorCode' | 'visitorName' | 'company' | 'cardNo' | 'status' | 'personId' | 'assignedAt' | 'revokedAt'>;
+}
+
+export interface AccessSwipeErrorsResponse {
+    from: string;
+    to: string;
+    errors: AccessSwipeError[];
+    /** Failures of all cards searched (employees included), before keeping visitor cards */
+    scanned: number;
+    truncated: boolean;
+}

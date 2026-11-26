@@ -5,6 +5,7 @@ import type { AccessAssignment, AccessCheckResponse } from '@/types/visitor-acce
 import { accessDoorApi } from '@/features/visitor/cards/services/accessDoorApi';
 import { formatFactoryDateTime } from '@/features/visitor/cards/utils/accessDoor';
 import StudioModal, { studioInputClass, studioPrimaryButtonClass, studioSecondaryButtonClass } from './StudioModal';
+import AccessSwipesModal, { type SwipesTarget } from './AccessSwipesModal';
 
 type CheckState = AccessCheckResponse | { error: string } | 'loading';
 type RevokeState = { state: 'working' } | { state: 'error'; message: string };
@@ -49,6 +50,7 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
     const [total, setTotal] = useState(0);
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const [reapplies, setReapplies] = useState<Record<string, ReapplyState>>({});
+    const [swipesTarget, setSwipesTarget] = useState<SwipesTarget | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -269,8 +271,9 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                                             {a.revokedAt && <p className="text-gray-400">Revoked {formatFactoryDateTime(a.revokedAt)}</p>}
                                         </td>
                                         <td className="px-3 py-2.5 text-right">
+                                            <div className="flex justify-end gap-3 whitespace-nowrap">
                                             {a.status === 'active' && (
-                                                <div className="flex justify-end gap-3 whitespace-nowrap">
+                                                <>
                                                     <button
                                                         type="button"
                                                         className="cursor-pointer font-bold text-blue-600 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
@@ -283,8 +286,17 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                                                     <button type="button" className="cursor-pointer font-bold text-gray-500 hover:text-gray-900" onClick={() => handleCheck(a)} disabled={check === 'loading'}>
                                                         Check
                                                     </button>
-                                                </div>
+                                                </>
                                             )}
+                                                <button
+                                                    type="button"
+                                                    className="cursor-pointer font-bold text-gray-500 hover:text-gray-900"
+                                                    onClick={() => setSwipesTarget(a)}
+                                                    title="Every door swipe of this card (granted and refused), from HikCentral"
+                                                >
+                                                    Swipes
+                                                </button>
+                                            </div>
                                             {reapplies[a.id] === 'loading' && <p className="mt-1 text-[11px] text-gray-500">Sending to the doors…</p>}
                                             {(() => {
                                                 const re = reapplies[a.id];
@@ -358,6 +370,8 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                     </div>
                 </div>
             )}
+
+            <AccessSwipesModal target={swipesTarget} onClose={() => setSwipesTarget(null)} />
 
             <StudioModal
                 open={confirmOpen}

@@ -8,8 +8,8 @@ const { Pool } = require('pg');
  */
 const pool = new Pool({
     user: process.env.VISITOR_DB_USER || process.env.DB_USER || 'postgres',
-    password: process.env.VISITOR_DB_PASSWORD || process.env.DB_PASSWORD || 'idmc',
-    host: process.env.VISITOR_DB_SERVER || process.env.DB_SERVER || '10.147.36.55',
+    password: process.env.VISITOR_DB_PASSWORD || process.env.DB_PASSWORD,
+    host: process.env.VISITOR_DB_SERVER || process.env.DB_SERVER,
     port: parseInt(process.env.VISITOR_DB_PORT || process.env.DB_PORT || '5432', 10),
     database: 'Visitor_database',
     ssl: false

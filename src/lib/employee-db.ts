@@ -1,14 +1,15 @@
 import { Pool } from 'pg';
+import { readEnv, readPort } from './env';
 
 /**
  * Employee master data (employee-project-v2), synced daily from Cadena + Microsoft Graph by another team.
  * The app only reads it: every session is forced read-only.
  */
-const dbServer = process.env.EMPLOYEE_DB_SERVER || '';
-const dbPort = parseInt(process.env.EMPLOYEE_DB_PORT || '5432', 10);
-const dbUser = process.env.EMPLOYEE_DB_USER || '';
-const dbPassword = process.env.EMPLOYEE_DB_PASSWORD || '';
-const dbName = process.env.EMPLOYEE_DB_NAME || 'employee-project-v2';
+const dbServer = readEnv(['EMPLOYEE_DB_SERVER'], 'Employee DB');
+const dbPort = readPort(['EMPLOYEE_DB_PORT'], 5432);
+const dbUser = readEnv(['EMPLOYEE_DB_USER'], 'Employee DB');
+const dbPassword = readEnv(['EMPLOYEE_DB_PASSWORD'], 'Employee DB');
+const dbName = readEnv(['EMPLOYEE_DB_NAME'], 'Employee DB');
 
 console.log(`[Employee DB Config] Server: ${dbServer || 'missing'}, Port: ${dbPort}, User: ${dbUser ? '***' : 'missing'}, DB: ${dbName}`);
 

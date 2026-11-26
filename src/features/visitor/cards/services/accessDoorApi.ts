@@ -14,6 +14,8 @@ import type {
     AccessReapplyResponse,
     AccessSettings,
     AccessSettingsResponse,
+    AccessSwipeErrorsResponse,
+    AccessSwipesResponse,
     AssignCardPayload,
     CardLookupResponse,
     CardReleaseResponse,
@@ -132,5 +134,18 @@ export const accessDoorApi = {
             body: JSON.stringify({ action: 'check' }),
         });
         return handleResponse<AccessCheckResponse>(res, 'Failed to check the applying status');
+    },
+
+    /** Every door swipe of this card while the visitor held it (newest first) */
+    async swipes(id: string): Promise<AccessSwipesResponse> {
+        const res = await fetch(`${BASE}/assignments/${encodeURIComponent(id)}/swipes`, { cache: 'no-store' });
+        return handleResponse<AccessSwipesResponse>(res, 'Failed to load the swipes from HikCentral');
+    },
+
+    /** Refused swipes of visitor cards between two factory days (YYYY-MM-DD, up to 31 days) */
+    async swipeErrors(from: string, to: string): Promise<AccessSwipeErrorsResponse> {
+        const query = new URLSearchParams({ from, to });
+        const res = await fetch(`${BASE}/swipe-errors?${query.toString()}`, { cache: 'no-store' });
+        return handleResponse<AccessSwipeErrorsResponse>(res, 'Failed to load the swipe errors from HikCentral');
     },
 };
