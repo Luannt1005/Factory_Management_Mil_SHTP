@@ -531,7 +531,7 @@ export default function AccessCardLookup({ orgOptions, onReleased }: AccessCardL
                         {releaseVisitors.length > 0 && (
                             <p>
                                 <span className="font-semibold text-gray-900">{releaseVisitors.length} visitor card{releaseVisitors.length === 1 ? '' : 's'}</span> given from
-                                Access Door: the visitor is deleted from HikCentral, so the card stops opening doors and can be reused.
+                                Access Door: the card is taken off the visitor in HikCentral, so it stops opening doors and can be reused.
                             </p>
                         )}
                         {releaseEmployees.length > 0 && (

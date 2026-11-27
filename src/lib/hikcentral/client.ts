@@ -302,6 +302,71 @@ export async function deletePerson(personId: string): Promise<void> {
     await hikRequest('/artemis/api/resource/v1/person/single/delete', { personId });
 }
 
+/** A person as stored on the platform (throws error 128 when the ID does not exist) */
+export async function getPersonById(personId: string): Promise<Record<string, unknown>> {
+    const person = await hikRequest<Record<string, unknown>>('/artemis/api/resource/v1/person/personId/personInfo', { personId });
+    if (!person) throw new HikCentralError('invalid-response', `HikCentral returned no data for person ${personId}`);
+    return person;
+}
+
+function personCardNos(person: Record<string, unknown>): string[] {
+    const cards = Array.isArray(person.cards) ? person.cards : person.cards ? [person.cards] : [];
+    return cards.map((c) => text((c as Record<string, unknown>).cardNo)).filter(Boolean);
+}
+
+/**
+ * Takes a visitor's card back WITHOUT deleting the person: every card is removed and the validity
+ * ends now. A delete is queued per door and can reach a door hours later, wiping the same visitor
+ * code (device user) or card number given again meanwhile; an update of the same person keeps its
+ * order with the next assignment, which reuses this person. The result is read back.
+ */
+export async function retirePerson(personId: string): Promise<void> {
+    const person = await getPersonById(personId);
+    const now = Date.now();
+    const nowText = toHikEventTime(new Date(now));
+    const begin = text(person.beginTime);
+    const beginMs = begin ? new Date(begin).getTime() : NaN;
+    const body: Record<string, unknown> = {
+        personId,
+        cards: [],
+        // A visit that had not started yet: begin just before the new end
+        beginTime: Number.isNaN(beginMs) || beginMs >= now ? toHikEventTime(new Date(now - 60_000)) : begin,
+        endTime: nowText,
+    };
+    // Send the other values back unchanged so the update cannot blank them
+    for (const key of ['personCode', 'personFamilyName', 'personGivenName', 'orgIndexCode', 'phoneNo', 'email', 'remark']) {
+        const value = text(person[key]);
+        if (value) body[key] = value;
+    }
+    const gender = Number(person.gender);
+    if (Number.isFinite(gender)) body.gender = gender;
+
+    await hikRequest('/artemis/api/resource/v1/person/single/update', body);
+
+    const after = personCardNos(await getPersonById(personId));
+    if (after.length > 0) {
+        throw new HikCentralError('not-removed', `HikCentral still shows card ${after.join(', ')} on this visitor. Remove it in the HikCentral client.`);
+    }
+}
+
+/**
+ * Deletes a visitor person that was retired (no card, validity over). Anything else is left alone.
+ * Returns true when it was deleted.
+ */
+export async function deleteRetiredPerson(personId: string): Promise<boolean> {
+    let person: Record<string, unknown>;
+    try {
+        person = await getPersonById(personId);
+    } catch (err) {
+        if (isPersonNotFoundError(err)) return false;
+        throw err;
+    }
+    const end = new Date(text(person.endTime)).getTime();
+    if (personCardNos(person).length > 0 || Number.isNaN(end) || end > Date.now()) return false;
+    await deletePerson(personId);
+    return true;
+}
+
 // ===============================
 // Access levels
 // ===============================

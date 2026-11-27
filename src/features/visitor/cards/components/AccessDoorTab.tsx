@@ -8,10 +8,10 @@ import AccessSettingsModal from './AccessSettingsModal';
 import AccessAssignTable from './AccessAssignTable';
 import AccessCardsTable from './AccessCardsTable';
 import AccessCardLookup from './AccessCardLookup';
-import AccessSwipeErrors from './AccessSwipeErrors';
+import AccessSwipeHistory from './AccessSwipeHistory';
 
 type Notice = { type: 'success' | 'error'; message: string } | null;
-type AccessView = 'assign' | 'cards' | 'errors' | 'lookup';
+type AccessView = 'assign' | 'cards' | 'history' | 'lookup';
 
 /**
  * Access Door: gives visitors (by visitor code) physical cards in HikCentral - in bulk from a
@@ -104,7 +104,7 @@ export default function AccessDoorTab({ initialCodes }: AccessDoorTabProps) {
     const views: { key: AccessView; label: string; count?: number }[] = [
         { key: 'assign', label: 'Assign cards' },
         { key: 'cards', label: 'Cards in use', count: active.length },
-        { key: 'errors', label: 'Swipe errors' },
+        { key: 'history', label: 'Swipe history' },
         { key: 'lookup', label: 'Card lookup' },
     ];
 
@@ -189,7 +189,7 @@ export default function AccessDoorTab({ initialCodes }: AccessDoorTabProps) {
                 <AccessCardsTable refreshKey={refreshKey} onChanged={loadActive} notify={notify} />
             </div>
             {/* Read live from HikCentral each time the tab is opened */}
-            {view === 'errors' && <AccessSwipeErrors />}
+            {view === 'history' && <AccessSwipeHistory />}
             {view === 'lookup' && <AccessCardLookup orgOptions={orgOptions} onReleased={refreshAssignments} />}
 
             <AccessSettingsModal

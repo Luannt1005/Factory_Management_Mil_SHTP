@@ -4,7 +4,25 @@
 
 import type { HikDoorEvent } from '@/lib/hikcentral/client';
 import { doorEventLabel, isGrantedEvent } from '@/features/visitor/cards/utils/doorEvents';
+import { cleanHikText, splitPersonName } from '@/features/visitor/cards/utils/accessDoor';
 import type { AccessAssignmentRow, AccessSwipe } from '@/types/visitor-access.types';
+
+/** "Card No. Does Not Exist" when the card is unknown to HikCentral carries no person: found by card number */
+export const CARD_UNKNOWN_EVENT = 197634;
+/** door/events accepts a person name of up to 32 characters (a contained part still matches) */
+const NAME_SEARCH_MAX = 32;
+
+/**
+ * The visitor's name as HikCentral shows and searches it ("given family": "Mark Chan Tak Cheong" ->
+ * "Chan Tak Cheong Mark"), then as typed (persons created before that split); each once.
+ */
+export function hikNameVariants(visitorName: string): string[] {
+    const { familyName, givenName } = splitPersonName(visitorName);
+    const variants = [familyName === givenName ? familyName : `${givenName} ${familyName}`, visitorName]
+        .map((n) => cleanHikText(n, NAME_SEARCH_MAX))
+        .filter(Boolean);
+    return Array.from(new Set(variants));
+}
 
 /** Small clock differences between the app server and the doors */
 const CLOCK_SLACK_MS = 2 * 60 * 1000;
@@ -20,6 +38,21 @@ export function assignmentWindow(row: AssignmentWindow['row'], now = Date.now())
     const from = new Date(row.assigned_at).getTime() - CLOCK_SLACK_MS;
     const to = row.revoked_at ? new Date(row.revoked_at).getTime() + CLOCK_SLACK_MS : now;
     return { row, from, to: Math.min(to, now) };
+}
+
+/**
+ * Periods a visitor held each card, from all assignments of one visitor code (oldest first).
+ * A failed assignment never held its card (unless it is the one asked about); "replaced" has no
+ * revoke time: it ended when the next card was given.
+ */
+export function heldSpans(all: AccessAssignmentRow[], keepId?: string): AssignmentWindow[] {
+    const held = all.filter((r) => r.status !== 'failed' || r.id === keepId);
+    return held.map((r, i) => {
+        const s = assignmentWindow(r);
+        const next = held[i + 1];
+        if (r.status === 'replaced' && !r.revoked_at && next) s.to = Math.min(s.to, new Date(next.assigned_at).getTime());
+        return s;
+    });
 }
 
 /**

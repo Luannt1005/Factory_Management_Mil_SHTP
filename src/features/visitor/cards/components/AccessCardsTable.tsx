@@ -33,7 +33,7 @@ interface AccessCardsTableProps {
 
 /**
  * Which card is with which visitor (active), or the full history. Ticked rows can be revoked
- * together: each person is deleted in HikCentral so the cards can be reused.
+ * together: each card is taken off its visitor in HikCentral (the person is kept, validity ended) so the cards can be reused.
  */
 export default function AccessCardsTable({ refreshKey, onChanged, notify }: AccessCardsTableProps) {
     const [scope, setScope] = useState<'active' | 'all'>('active');
@@ -386,7 +386,7 @@ export default function AccessCardsTable({ refreshKey, onChanged, notify }: Acce
                 }
             >
                 <p className="mb-3 text-sm text-gray-600">
-                    Each visitor is deleted from HikCentral, so these cards stop opening doors and can be given to other visitors.
+                    The cards are taken off these visitors in HikCentral, so they stop opening doors. Giving one to another visitor right away can still be undone by slow doors: use another card when you can.
                 </p>
                 <p className="mb-3 rounded-lg border border-orange-200 bg-orange-50 p-2 text-xs text-orange-700">
                     Card rejected at a door? Do not revoke and assign it again: press <b>Re-apply</b> on the card instead.

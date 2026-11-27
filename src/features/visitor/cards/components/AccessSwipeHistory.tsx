@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import type { AccessSwipeErrorsResponse } from '@/types/visitor-access.types';
+import type { AccessSwipeHistoryResponse } from '@/types/visitor-access.types';
 import { accessDoorApi } from '@/features/visitor/cards/services/accessDoorApi';
 import { formatFactoryDateTime, toFactoryLocal } from '@/features/visitor/cards/utils/accessDoor';
 import { SWIPE_ERROR_HINTS } from '@/features/visitor/cards/utils/doorEvents';
@@ -10,6 +10,7 @@ import AccessSwipesModal, { type SwipesTarget } from './AccessSwipesModal';
 
 const MAX_DAYS = 31;
 type ReapplyState = 'loading' | { message: string } | { error: string };
+type ResultFilter = 'all' | 'granted' | 'refused';
 
 /** Factory day key (YYYY-MM-DD), offset in days from today */
 function factoryDay(offsetDays = 0): string {
@@ -26,16 +27,23 @@ const PRESETS = [
     { label: 'Last 7 days', from: -6, to: 0 },
 ] as const;
 
+const RESULT_FILTERS: { key: ResultFilter; label: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'granted', label: 'Granted' },
+    { key: 'refused', label: 'Refused' },
+];
+
 /**
- * Refused door swipes of visitor cards in a period (read live from HikCentral), with Re-apply and
- * the full swipe history of each card.
+ * Door swipes (granted and refused) of visitor cards in a period, read live from HikCentral, with
+ * filters by result and error type, Re-apply and the full swipe history of each visitor.
  */
-export default function AccessSwipeErrors() {
+export default function AccessSwipeHistory() {
     const [from, setFrom] = useState(() => factoryDay());
     const [to, setTo] = useState(() => factoryDay());
-    const [data, setData] = useState<AccessSwipeErrorsResponse | null>(null);
+    const [data, setData] = useState<AccessSwipeHistoryResponse | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [result, setResult] = useState<ResultFilter>('all');
     const [typeFilter, setTypeFilter] = useState<number | null>(null);
     const [search, setSearch] = useState('');
     const [swipesTarget, setSwipesTarget] = useState<SwipesTarget | null>(null);
@@ -47,10 +55,10 @@ export default function AccessSwipeErrors() {
         setLoading(true);
         setError(null);
         try {
-            setData(await accessDoorApi.swipeErrors(f, t));
+            setData(await accessDoorApi.swipeHistory(f, t));
             setTypeFilter(null);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to load the swipe errors');
+            setError(err instanceof Error ? err.message : 'Failed to load the swipe history');
         } finally {
             setLoading(false);
         }
@@ -60,21 +68,34 @@ export default function AccessSwipeErrors() {
         load(factoryDay(), factoryDay());
     }, [load]);
 
-    const errors = useMemo(() => data?.errors ?? [], [data]);
-    const types = useMemo(() => {
+    const swipes = useMemo(() => data?.swipes ?? [], [data]);
+    const grantedCount = swipes.filter((s) => s.ok).length;
+    // Error types of the refused swipes (chips)
+    const errorTypes = useMemo(() => {
         const counts = new Map<number, { label: string; count: number }>();
-        for (const e of errors) counts.set(e.eventType, { label: e.label, count: (counts.get(e.eventType)?.count ?? 0) + 1 });
+        for (const s of swipes) if (!s.ok) counts.set(s.eventType, { label: s.label, count: (counts.get(s.eventType)?.count ?? 0) + 1 });
         return [...counts.entries()].sort((a, b) => b[1].count - a[1].count);
-    }, [errors]);
+    }, [swipes]);
     const shown = useMemo(() => {
         const q = search.trim().toLowerCase();
-        return errors.filter(
-            (e) =>
-                (typeFilter === null || e.eventType === typeFilter) &&
-                (!q || [e.assignment.visitorCode, e.assignment.visitorName, e.cardNo, e.doorName].some((v) => v.toLowerCase().includes(q)))
+        return swipes.filter(
+            (s) =>
+                (result === 'all' || (result === 'granted' ? s.ok : !s.ok)) &&
+                (typeFilter === null || s.eventType === typeFilter) &&
+                (!q || [s.assignment.visitorCode, s.assignment.visitorName, s.cardNo, s.doorName].some((v) => v.toLowerCase().includes(q)))
         );
-    }, [errors, typeFilter, search]);
-    const visitors = new Set(shown.map((e) => e.assignment.id)).size;
+    }, [swipes, result, typeFilter, search]);
+    const visitors = new Set(shown.map((s) => s.assignment.visitorCode)).size;
+
+    const chooseResult = (r: ResultFilter) => {
+        setResult(r);
+        if (r === 'granted') setTypeFilter(null);
+    };
+    const chooseType = (code: number) => {
+        const next = typeFilter === code ? null : code;
+        setTypeFilter(next);
+        if (next !== null) setResult('refused');
+    };
 
     const handleReapply = async (assignmentId: string) => {
         setReapplies((prev) => ({ ...prev, [assignmentId]: 'loading' }));
@@ -87,22 +108,23 @@ export default function AccessSwipeErrors() {
     };
 
     const exportExcel = () => {
-        const rows = shown.map((e) => ({
-            Time: formatFactoryDateTime(e.eventTime),
-            Error: e.label,
-            Door: e.doorName,
-            Reader: e.readerName,
-            'Card No.': e.cardNo,
-            'Visitor code': e.assignment.visitorCode,
-            Visitor: e.assignment.visitorName,
-            Company: e.assignment.company,
-            'Card status': e.assignment.status,
+        const rows = shown.map((s) => ({
+            Time: formatFactoryDateTime(s.eventTime),
+            Result: s.ok ? 'Granted' : 'Refused',
+            Detail: s.label,
+            Door: s.doorName,
+            Reader: s.readerName,
+            'Card No.': s.cardNo,
+            'Visitor code': s.assignment.visitorCode,
+            Visitor: s.assignment.visitorName,
+            Company: s.assignment.company,
+            'Card status': s.assignment.status,
         }));
         const ws = XLSX.utils.json_to_sheet(rows);
-        ws['!cols'] = [{ wch: 17 }, { wch: 28 }, { wch: 30 }, { wch: 16 }, { wch: 13 }, { wch: 15 }, { wch: 28 }, { wch: 24 }, { wch: 11 }];
+        ws['!cols'] = [{ wch: 17 }, { wch: 9 }, { wch: 28 }, { wch: 30 }, { wch: 16 }, { wch: 13 }, { wch: 15 }, { wch: 28 }, { wch: 24 }, { wch: 11 }];
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'Swipe errors');
-        XLSX.writeFile(wb, `Visitor_swipe_errors_${from}${to !== from ? `_${to}` : ''}.xlsx`);
+        XLSX.utils.book_append_sheet(wb, ws, 'Swipe history');
+        XLSX.writeFile(wb, `Visitor_swipes_${from}${to !== from ? `_${to}` : ''}${result !== 'all' ? `_${result}` : ''}.xlsx`);
     };
 
     return (
@@ -164,32 +186,50 @@ export default function AccessSwipeErrors() {
                 </div>
             </div>
 
-            {/* Summary and error types */}
+            {/* Result filter, error types and summary */}
             {data && (
                 <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2.5 text-xs font-semibold">
-                    <span className="text-gray-700">
-                        {shown.length} refused swipe{shown.length === 1 ? '' : 's'} · {visitors} visitor card{visitors === 1 ? '' : 's'}
+                    <div className="flex gap-1 rounded-lg bg-gray-100 p-0.5" role="tablist" aria-label="Swipe result">
+                        {RESULT_FILTERS.map((r) => {
+                            const count = r.key === 'all' ? swipes.length : r.key === 'granted' ? grantedCount : swipes.length - grantedCount;
+                            return (
+                                <button
+                                    key={r.key}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={result === r.key}
+                                    onClick={() => chooseResult(r.key)}
+                                    className={`cursor-pointer rounded-md px-3 py-1 ${
+                                        result === r.key
+                                            ? r.key === 'refused'
+                                                ? 'bg-red-700 text-white'
+                                                : r.key === 'granted'
+                                                  ? 'bg-green-700 text-white'
+                                                  : 'bg-white text-gray-900 shadow-sm'
+                                            : 'text-gray-500 hover:text-gray-800'
+                                    }`}
+                                >
+                                    {r.label} · {count}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {result !== 'granted' &&
+                        errorTypes.map(([code, t]) => (
+                            <button
+                                key={code}
+                                type="button"
+                                onClick={() => chooseType(code)}
+                                title={SWIPE_ERROR_HINTS[code]}
+                                className={`cursor-pointer rounded-full border px-2.5 py-0.5 ${typeFilter === code ? 'border-red-700 bg-red-700 text-white' : 'border-red-200 bg-red-50 text-red-700'}`}
+                            >
+                                {t.label} · {t.count}
+                            </button>
+                        ))}
+                    <span className="ml-auto text-gray-500">
+                        {shown.length} swipe{shown.length === 1 ? '' : 's'} · {visitors} visitor{visitors === 1 ? '' : 's'}
                     </span>
-                    <span className="text-gray-300">|</span>
-                    <button
-                        type="button"
-                        onClick={() => setTypeFilter(null)}
-                        className={`cursor-pointer rounded-full border px-2.5 py-0.5 ${typeFilter === null ? 'border-gray-800 bg-gray-800 text-white' : 'border-gray-200 bg-white text-gray-600'}`}
-                    >
-                        All
-                    </button>
-                    {types.map(([code, t]) => (
-                        <button
-                            key={code}
-                            type="button"
-                            onClick={() => setTypeFilter(typeFilter === code ? null : code)}
-                            title={SWIPE_ERROR_HINTS[code]}
-                            className={`cursor-pointer rounded-full border px-2.5 py-0.5 ${typeFilter === code ? 'border-red-700 bg-red-700 text-white' : 'border-red-200 bg-red-50 text-red-700'}`}
-                        >
-                            {t.label} · {t.count}
-                        </button>
-                    ))}
-                    {data.truncated && <span className="text-orange-700">Many failures in this period: only the newest were searched.</span>}
+                    {data.truncated && <span className="w-full text-orange-700">Many records in this period: only part was searched. Choose fewer days.</span>}
                 </div>
             )}
 
@@ -200,7 +240,7 @@ export default function AccessSwipeErrors() {
                     <thead className="border-b border-gray-200 bg-gray-50 font-bold uppercase tracking-wider text-gray-600">
                         <tr>
                             <th className="px-3 py-2.5">Time</th>
-                            <th className="px-3 py-2.5">Error</th>
+                            <th className="px-3 py-2.5">Result</th>
                             <th className="px-3 py-2.5">Door / reader</th>
                             <th className="px-3 py-2.5">Card No.</th>
                             <th className="px-3 py-2.5">Visitor</th>
@@ -212,27 +252,33 @@ export default function AccessSwipeErrors() {
                         {shown.length === 0 ? (
                             <tr>
                                 <td colSpan={7} className="px-6 py-16 text-center">
-                                    <p className="text-sm font-bold text-gray-900">{loading ? 'Searching HikCentral…' : 'No refused swipes'}</p>
-                                    {!loading && data && <p className="mt-1 text-gray-500">No visitor card was refused at a door in this period.</p>}
+                                    <p className="text-sm font-bold text-gray-900">
+                                        {loading ? 'Searching HikCentral…' : result === 'refused' ? 'No refused swipes' : 'No swipes'}
+                                    </p>
+                                    {!loading && data && <p className="mt-1 text-gray-500">No visitor card swipe matches in this period.</p>}
+                                    {loading && <p className="mt-1 text-gray-500">Each visitor holding a card is searched; this can take a few seconds.</p>}
                                 </td>
                             </tr>
                         ) : (
-                            shown.map((e) => {
-                                const a = e.assignment;
+                            shown.map((s) => {
+                                const a = s.assignment;
                                 const re = reapplies[a.id];
                                 return (
-                                    <tr key={e.eventId || `${a.id}-${e.eventTime}`} className="align-top">
-                                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-gray-700">{formatFactoryDateTime(e.eventTime)}</td>
+                                    <tr key={s.eventId || `${a.id}-${s.eventTime}`} className={`align-top ${s.ok ? '' : 'bg-red-50/40'}`}>
+                                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-gray-700">{formatFactoryDateTime(s.eventTime)}</td>
                                         <td className="px-3 py-2">
-                                            <span className="inline-block rounded border border-red-200 bg-red-50 px-1.5 py-px text-[10px] font-bold text-red-700" title={SWIPE_ERROR_HINTS[e.eventType]}>
-                                                {e.label}
+                                            <span
+                                                className={`inline-block rounded border px-1.5 py-px text-[10px] font-bold ${s.ok ? 'border-green-200 bg-green-50 text-green-700' : 'border-red-200 bg-red-50 text-red-700'}`}
+                                                title={SWIPE_ERROR_HINTS[s.eventType]}
+                                            >
+                                                {s.ok ? 'Granted' : s.label}
                                             </span>
                                         </td>
                                         <td className="px-3 py-2">
-                                            <p className="font-semibold text-gray-900">{e.doorName || '—'}</p>
-                                            <p className="text-gray-500">{e.readerName}</p>
+                                            <p className="font-semibold text-gray-900">{s.doorName || '—'}</p>
+                                            <p className="text-gray-500">{s.readerName}</p>
                                         </td>
-                                        <td className="whitespace-nowrap px-3 py-2 font-mono font-bold text-gray-900">{e.cardNo}</td>
+                                        <td className="whitespace-nowrap px-3 py-2 font-mono font-bold text-gray-900">{s.cardNo}</td>
                                         <td className="px-3 py-2">
                                             <p className="font-semibold text-gray-900">{a.visitorName}</p>
                                             <p className="font-mono text-gray-500">{a.visitorCode}</p>
@@ -245,7 +291,7 @@ export default function AccessSwipeErrors() {
                                         </td>
                                         <td className="px-3 py-2 text-right">
                                             <div className="flex justify-end gap-3 whitespace-nowrap">
-                                                {a.status === 'active' && (
+                                                {a.status === 'active' && !s.ok && (
                                                     <button
                                                         type="button"
                                                         onClick={() => handleReapply(a.id)}

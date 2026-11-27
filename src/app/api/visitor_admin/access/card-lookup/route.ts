@@ -57,7 +57,7 @@ export async function GET(request: Request) {
 /**
  * POST /api/visitor_admin/access/card-lookup
  * Body: { cardNo, personId } - releases the card from its current holder:
- *  - a visitor given the card by Access Door is revoked (person deleted, record "revoked")
+ *  - a visitor given the card by Access Door is revoked (card taken off the person, record "revoked")
  *  - anyone else (employees) keeps their person; only this card is removed from it
  * The holder is re-checked on HikCentral first so a stale screen cannot release the wrong card.
  */

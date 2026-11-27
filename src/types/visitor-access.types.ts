@@ -205,16 +205,18 @@ export interface AccessSwipesResponse {
     truncated: boolean;
 }
 
-/** A failed swipe of a visitor card, with the assignment that held the card */
-export interface AccessSwipeError extends AccessSwipe {
+/** A swipe (granted or refused) made with a visitor card, with the assignment that held the card */
+export interface AccessVisitorSwipe extends AccessSwipe {
     assignment: Pick<AccessAssignment, 'id' | 'visitorCode' | 'visitorName' | 'company' | 'cardNo' | 'status' | 'personId' | 'assignedAt' | 'revokedAt'>;
 }
 
-export interface AccessSwipeErrorsResponse {
+export interface AccessSwipeHistoryResponse {
     from: string;
     to: string;
-    errors: AccessSwipeError[];
-    /** Failures of all cards searched (employees included), before keeping visitor cards */
-    scanned: number;
+    /** Newest first */
+    swipes: AccessVisitorSwipe[];
+    /** Visitors (card holders) searched in the period */
+    visitors: number;
+    /** Too many records or visitors: only part was searched */
     truncated: boolean;
 }

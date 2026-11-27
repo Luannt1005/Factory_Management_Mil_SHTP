@@ -12,7 +12,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /**
  * PATCH /api/visitor_admin/access/assignments/[id]
  * Body: { action: 'revoke' | 'check' | 'reapply' }
- *  - revoke: deletes the person in HikCentral (frees the card; removed from its access level first when it had one)
+ *  - revoke: takes the card off the person in HikCentral and ends its validity (the person is kept and reused for the
+ *    next card of this visitor; deleted 7 days later); removed from its access level first when it had one
  *  - check: device-side applying failures reported by HikCentral for this visitor
  *  - reapply: asks HikCentral to push this visitor's card to the doors again (nothing is deleted)
  */

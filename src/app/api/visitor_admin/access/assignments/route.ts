@@ -17,8 +17,15 @@ import { ASSIGNMENT_COLUMNS, accessErrorResponse, authorizeAccessDoor, errorMess
 
 const LIST_LIMIT = 300;
 const MAX_PAGE_SIZE = 100;
-/** Giving a card back this soon after revoking it can race with the doors still deleting the old copy */
-const RECENT_REVOKE_MINUTES = 10;
+/**
+ * A card taken back this recently may still be removed later by some doors (their queue can be hours
+ * behind): giving it to another visitor is warned about.
+ */
+const RECENT_REVOKE_HOURS = 12;
+
+function formatMinutes(minutes: number): string {
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
 
 const INSERT_COLUMNS = `visitor_code, request_code, visitor_name, company, category, site, card_no, person_id,
     org_index_code, org_name, privilege_group_id, privilege_group_name, begin_time, end_time, status, last_error, assigned_by`;
@@ -144,18 +151,24 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: `${p.visitorCode} already holds card ${p.cardNo} in this department` }, { status: 409 });
         }
         if (!previous) {
-            const { rows: recent } = await pool.query<{ minutes: number }>(
-                `SELECT FLOOR(EXTRACT(EPOCH FROM (NOW() - revoked_at)) / 60)::int AS minutes
+            const { rows: recent } = await pool.query<{ minutes: number; visitor_code: string; visitor_name: string }>(
+                `SELECT FLOOR(EXTRACT(EPOCH FROM (NOW() - revoked_at)) / 60)::int AS minutes, visitor_code, visitor_name
                  FROM visitor_access_assignments
-                 WHERE status = 'revoked' AND visitor_code = $1 AND card_no = $2
-                   AND revoked_at > NOW() - make_interval(mins => $3)
+                 WHERE status = 'revoked' AND card_no = $1
+                   AND revoked_at > NOW() - make_interval(hours => $2)
                  ORDER BY revoked_at DESC LIMIT 1`,
-                [p.visitorCode, p.cardNo, RECENT_REVOKE_MINUTES]
+                [p.cardNo, RECENT_REVOKE_HOURS]
             );
-            if (recent[0]) {
+            const r = recent[0];
+            if (r && r.visitor_code === p.visitorCode) {
                 warnings.push(
-                    `This card was revoked from the same visitor ${recent[0].minutes} min ago; some doors may still be removing the old copy. ` +
-                    'If a door rejects it, use Re-apply in Cards in use instead of revoking again.'
+                    `This card was taken back from the same visitor ${formatMinutes(r.minutes)} ago. ` +
+                    'If a door rejects it, use Re-apply (or check the department) instead of revoking and assigning again.'
+                );
+            } else if (r) {
+                warnings.push(
+                    `This card was taken back from ${r.visitor_name} (${r.visitor_code}) ${formatMinutes(r.minutes)} ago; ` +
+                    'some doors may still remove it later. Give this visitor another card if you can.'
                 );
             }
         }
