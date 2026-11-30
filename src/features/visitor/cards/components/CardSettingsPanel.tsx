@@ -32,7 +32,7 @@ import {
     PRESET_SCOPES,
     clampMm,
     clampToCard,
-    MIN_TEXT_HEIGHT_MM,
+    MIN_TEXT_SIZE_MM,
     FONT_FAMILIES,
     FONT_FAMILY_LABELS,
     FONT_FAMILY_WEIGHTS,
@@ -590,7 +590,7 @@ export function SelectedElementInspector({ settings, onChange, selection, onSele
         } else {
             onChange({
                 ...settings,
-                customTexts: settings.customTexts.map((t) => (t.id === selection.id ? clampToCard({ ...t, ...patch }, size, false, MIN_TEXT_HEIGHT_MM) : t)),
+                customTexts: settings.customTexts.map((t) => (t.id === selection.id ? clampToCard({ ...t, ...patch }, size, false, MIN_TEXT_SIZE_MM) : t)),
             });
         }
     };
@@ -676,8 +676,8 @@ export function SelectedElementInspector({ settings, onChange, selection, onSele
                 <div className="grid grid-cols-2 gap-2">
                     <NumberField label="X" value={layout.x} min={0} max={size.widthMm} onChange={(x) => update({ x })} />
                     <NumberField label="Y" value={layout.y} min={0} max={size.heightMm} onChange={(y) => update({ y })} />
-                    <NumberField label={isQr ? 'Size' : 'Width'} value={layout.w} min={2} max={size.widthMm} onChange={(w) => update(isQr ? { w, h: w } : { w })} />
-                    {!isQr && <NumberField label="Height" value={layout.h} min={custom ? MIN_TEXT_HEIGHT_MM : 2} max={size.heightMm} step={custom ? 0.1 : 0.5} onChange={(h) => update({ h })} />}
+                    <NumberField label={isQr ? 'Size' : 'Width'} value={layout.w} min={custom ? MIN_TEXT_SIZE_MM : 2} max={size.widthMm} step={custom ? 0.1 : 0.5} onChange={(w) => update(isQr ? { w, h: w } : { w })} />
+                    {!isQr && <NumberField label="Height" value={layout.h} min={custom ? MIN_TEXT_SIZE_MM : 2} max={size.heightMm} step={custom ? 0.1 : 0.5} onChange={(h) => update({ h })} />}
                 </div>
             </div>
 
